@@ -129,7 +129,7 @@
   rem <- c(0, cumsum(stats::plogis(estimates, lower.tail = FALSE, log.p = TRUE)))
   probs <- (c(stats::plogis(estimates, log.p = TRUE), 0) + rem)[ord]
   vapply(seq_along(estimates), function(k) {
-    probs[k] - .surv_log_sum_exp(matrix(probs[seq.int(k + 1L, length(probs))], nrow = 1L))
+    probs[k] - jaspStatsNg::js_log_sum_exp(probs[seq.int(k + 1L, length(probs))])
   }, numeric(1L))
 }
 

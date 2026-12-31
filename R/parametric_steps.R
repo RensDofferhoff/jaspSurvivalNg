@@ -79,7 +79,7 @@
 
 #' Granular cached simulation-draws step for `flexsurv::normboot.flexsurvreg(raw = TRUE)`.
 .sap_joint_draws_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(fit, B, seed) {
-  .surv_with_null_pdf({
+  jaspNg::jasp_with_sandbox_guards({
     set.seed(as.integer(seed))
     flexsurv::normboot.flexsurvreg(fit, B = as.integer(B), raw = TRUE, transform = TRUE)
   })

@@ -2281,10 +2281,10 @@
   .sap_complete_fixed_fit(fit, fixed, options[["coefficientsConfidenceIntervalsLevel"]], spec[["structuralFixed"]])
 }
 
-#' Fit one `(dataset, distribution, model_terms, components)` cell cleanly inside `.surv_with_null_pdf`.
+#' Fit one `(dataset, distribution, model_terms, components)` cell cleanly inside `jaspNg::jasp_with_sandbox_guards()`.
 .sap_fit_model_cell <- function(dataset, options, distribution, model_terms, components,
                                 previous_solution = NULL, silent = TRUE) {
-  .surv_with_null_pdf({
+  jaspNg::jasp_with_sandbox_guards({
     s2d <- options[["safeToDisplay"]] %||% list()
     mt <- .sap_model_terms_for_components(model_terms, components)
     mt <- .sap_model_terms_for_family(mt, distribution)
@@ -2347,7 +2347,7 @@
     return(err)
   }
   fit[["call"]] <- NULL
-  .surv_strip_model(fit)
+  jaspNg::jasp_strip_model_env(fit)
 }
 
 # ---- Bounds, Simulation Draws & Model Equations Formatting ------------------
@@ -2608,18 +2608,6 @@
   }
   attr(labels, "transformed") <- transformed
   labels
-}
-
-.sap_ic_weights <- function(ic) {
-  ok <- is.finite(ic)
-  if (!any(ok)) return(rep(NA_real_, length(ic)))
-  v <- ic[ok]
-  d <- v - min(v)
-  rel <- exp(-0.5 * d)
-  out <- rep(0, length(ic))
-  out[ok] <- rel / sum(rel)
-  out[!ok] <- NA_real_
-  out
 }
 
 # ---- Conditioning & Population Standardization ------------------------------

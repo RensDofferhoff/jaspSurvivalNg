@@ -1,96 +1,13 @@
 # Shared survival analysis helpers for `jaspSurvivalNg` (Part 1 & Part 2).
-# Pure R NG SDK utilities: D11-safe alias maps, factor level preservation,
-# numeric/ordinal coercion, censoring/Surv builders, model environment stripping,
-# null PDF graphics guard, and declarative `report$output_column()` exports.
+# Built on Phase 1 shared primitives in `jaspNg`, `jaspGraphsNg`, and `jaspStatsNg`:
+# D11-safe alias maps, event recoding, censoring/Surv builders, CI helpers,
+# and declarative `jaspNg::jasp_emit_output_column()` exports.
 
 `%||%` <- function(a, b) if (is.null(a)) b else a
-
-#' Execute `expr` single-threaded with a null PDF device active so CRAN packages
-#' (`survival`, `ReliaGrowR`, `flexsurv`) never leak `Rplots.pdf` or spawn workers.
-.surv_with_null_pdf <- function(expr) {
-  old_mc <- getOption("mc.cores")
-  options(mc.cores = 1L)
-  on.exit(options(mc.cores = old_mc), add = TRUE)
-
-  prev_dev <- grDevices::dev.cur()
-  grDevices::pdf(file = NULL)
-  null_dev <- grDevices::dev.cur()
-  on.exit({
-    if (null_dev %in% grDevices::dev.list()) {
-      try(grDevices::dev.off(which = null_dev), silent = TRUE)
-    }
-    if (prev_dev > 1L && (prev_dev %in% grDevices::dev.list())) {
-      try(grDevices::dev.set(which = prev_dev), silent = TRUE)
-    }
-  }, add = TRUE)
-
-  force(expr)
-}
-
-#' Safely strip R formula/model environments before CAS serialization.
-.surv_strip_model <- function(fit) {
-  if (is.null(fit)) return(NULL)
-  jaspNg::jasp_strip_model_env(fit)
-}
 
 #' Check whether numeric values are whole integers within machine tolerance.
 .surv_is_whole_number <- function(x, tolerance = .Machine$double.eps^0.5) {
   is.finite(x) & (abs(x - round(x)) < tolerance)
-}
-
-#' Coerce a column vector to numeric double safely.
-#' When `allow_ordinal_labels = TRUE`, parses numeric-labeled factors/strings
-#' (e.g. "0", "1", "2.5") by label rather than raw integer factor codes.
-.surv_coerce_numeric <- function(raw, label = "Variable",
-                                 allow_ordinal_labels = TRUE,
-                                 allow_na = TRUE,
-                                 allow_inf = FALSE) {
-  n <- length(raw)
-  if (n == 0L) return(numeric(0))
-
-  if (is.factor(raw) || is.character(raw)) {
-    if (!isTRUE(allow_ordinal_labels)) {
-      jaspNg::jasp_validation_error(sprintf("%s must contain numeric values.", label))
-    }
-    raw_chr <- as.character(raw)
-    trimmed <- ifelse(is.na(raw_chr), NA_character_, trimws(raw_chr))
-    is_miss <- is.na(trimmed) | !nzchar(trimmed) | (trimmed %in% c("NA", "NaN"))
-    parsed <- suppressWarnings(as.numeric(trimmed))
-    bad <- !is_miss & is.na(parsed)
-    if (any(bad)) {
-      jaspNg::jasp_validation_error(
-        sprintf("%s contains values that cannot be interpreted as numbers.", label)
-      )
-    }
-    parsed[is_miss] <- NA_real_
-    vals <- as.double(parsed)
-  } else if (is.logical(raw)) {
-    if (all(is.na(raw))) {
-      vals <- rep(NA_real_, n)
-    } else {
-      vals <- as.double(raw)
-    }
-  } else if (is.numeric(raw) || is.integer(raw) || inherits(raw, "integer64") ||
-             inherits(raw, "Date") || inherits(raw, "POSIXt") ||
-             inherits(raw, "difftime") || inherits(raw, "hms")) {
-    vals <- as.double(jaspNg::jasp_to_numeric(raw))
-  } else {
-    jaspNg::jasp_validation_error(sprintf("%s must contain numeric values.", label))
-  }
-
-  if (!isTRUE(allow_inf) && any(!is.na(vals) & !is.finite(vals))) {
-    jaspNg::jasp_validation_error(sprintf("%s must not contain infinite values.", label))
-  }
-  if (!isTRUE(allow_na) && anyNA(vals)) {
-    jaspNg::jasp_validation_error(sprintf("%s must not contain missing values.", label))
-  }
-  vals
-}
-
-#' Convert a vector into a factor preserving exact `jaspNg::jasp_factor_levels()` order.
-.surv_to_factor <- function(vec, observed_only = TRUE) {
-  lvls <- jaspNg::jasp_factor_levels(vec, observed_only = observed_only)
-  factor(as.character(vec), levels = lvls)
 }
 
 #' Recode an event status column into logical `TRUE` (event) / `FALSE` (censored),
@@ -172,93 +89,75 @@
   )
 }
 
+.surv_as_alias_vec <- function(safe_to_display) {
+  if (is.null(safe_to_display) || length(safe_to_display) == 0L) return(NULL)
+  if (is.list(safe_to_display)) {
+    v <- unlist(safe_to_display, use.names = TRUE)
+    if (length(v) == 0L) return(NULL)
+    return(stats::setNames(as.character(v), names(v)))
+  }
+  safe_to_display
+}
+
 #' Decode a single model term / coefficient / `cox.zph` label from safe aliases back
-#' to clean display names (e.g. `sv1Maintained` -> `x (Maintained)`, `sv1:sv2` -> `a ✻ b`).
+#' to clean display names via `jaspNg::jasp_decode_model_term()`, adding survival-specific
+#' formatting for `(Intercept)`, `GLOBAL`, `coxph` frailty prefixes, `strata(...)` level
+#' suffixes, and digit-starting factor levels on `svK` aliases.
 .surv_decode_term_label <- function(raw_name, safe_to_display, interaction_sep = " \u273B ") {
   s <- as.character(raw_name)[1L]
   if (is.na(s) || !nzchar(s)) return("")
   if (identical(s, "(Intercept)")) return("Intercept")
   if (identical(s, "Global") || identical(s, "GLOBAL")) return("Global")
 
-  # Frailty coefficient row names from survival::coxph (e.g. "gamma:sv1")
+  s2d_vec <- .surv_as_alias_vec(safe_to_display)
   if (grepl("^(gamma|gauss|t):", s)) {
     rest <- sub("^(gamma|gauss|t):", "", s)
     pfx  <- sub(":.*$", ":", s)
-    dec_rest <- .surv_replace_aliases_in_text(rest, safe_to_display)
-    return(paste0("(frailty) ", pfx, dec_rest))
+    return(paste0("(frailty) ", pfx, .surv_replace_aliases_in_text(rest, s2d_vec)))
   }
   if (grepl("^frailty\\(", s)) {
-    return(.surv_replace_aliases_in_text(s, safe_to_display))
+    return(.surv_replace_aliases_in_text(s, s2d_vec))
   }
 
-  # Match longest safe aliases first so `sv10` never collides with `sv1`
-  aliases <- names(safe_to_display)
-  if (length(aliases) > 0L) {
-    aliases <- aliases[order(nchar(aliases), decreasing = TRUE)]
-  }
+  aliases <- names(s2d_vec)
+  if (length(aliases) > 0L) aliases <- aliases[order(nchar(aliases), decreasing = TRUE)]
 
   parts <- strsplit(s, ":", fixed = TRUE)[[1L]]
   decoded_parts <- vapply(parts, function(comp) {
-    # Handle `strata(sv1)` or `strata(sv1)Level`
-    if (grepl("^strata\\(([^)]+)\\)", comp)) {
-      inner <- sub("^strata\\(([^)]+)\\).*$", "\\1", comp)
+    if (grepl("^strata\\(([^)]+)\\)(.+)$", comp)) {
+      inner  <- sub("^strata\\(([^)]+)\\).*$", "\\1", comp)
       suffix <- sub("^strata\\([^)]+\\)", "", comp)
-      inner_dec <- if (inner %in% names(safe_to_display)) safe_to_display[[inner]] else jaspNg::jasp_decode(inner)
-      if (nzchar(suffix)) {
-        return(sprintf("strata(%s) (%s)", inner_dec, jaspNg::jasp_decode(suffix)))
-      }
-      return(sprintf("strata(%s)", inner_dec))
+      inner_dec <- jaspNg::jasp_decode_model_term(inner, alias_map = s2d_vec)
+      return(sprintf("strata(%s) (%s)", inner_dec, jaspNg::jasp_decode(suffix)))
     }
-
-    for (al in aliases) {
-      if (identical(comp, al)) {
-        return(safe_to_display[[al]])
-      }
-      if (startsWith(comp, al)) {
-        lvl <- substring(comp, nchar(al) + 1L)
-        if (nzchar(lvl)) {
-          return(sprintf("%s (%s)", safe_to_display[[al]], jaspNg::jasp_decode(lvl)))
+    dec <- jaspNg::jasp_decode_model_term(comp, alias_map = s2d_vec, sep = interaction_sep)
+    if (identical(dec, comp) && length(aliases) > 0L) {
+      # Fallback for numeric factor levels appended to digit-ending aliases (e.g. `sv32` -> `ecog.ps (2)`)
+      for (al in aliases) {
+        if (startsWith(comp, al) && nchar(comp) > nchar(al)) {
+          return(sprintf("%s (%s)", s2d_vec[[al]], jaspNg::jasp_decode(substring(comp, nchar(al) + 1L))))
         }
       }
     }
-    jaspNg::jasp_decode(comp)
+    dec
   }, character(1L))
 
   paste(decoded_parts, collapse = interaction_sep)
 }
 
-#' Replace safe aliases occurring as whole identifiers in free text (e.g. frailty / strata strings).
+#' Replace safe aliases occurring as whole identifiers in free text via `jaspNg::jasp_decode_model_term()`.
 .surv_replace_aliases_in_text <- function(txt, safe_to_display) {
   out <- as.character(txt)[1L]
   if (is.na(out) || !nzchar(out)) return("")
-  aliases <- names(safe_to_display)
-  if (length(aliases) > 0L) {
-    aliases <- aliases[order(nchar(aliases), decreasing = TRUE)]
-    for (al in aliases) {
-      out <- gsub(paste0("\\b", al, "\\b"), safe_to_display[[al]], out, perl = TRUE)
-    }
-  }
-  jaspNg::jasp_decode(out)
+  jaspNg::jasp_decode_model_term(out, alias_map = .surv_as_alias_vec(safe_to_display))
 }
 
 #' Decode `survival::survfit` strata labels like `"sv1=Maintained, sv2=High"` -> `"x=Maintained, grp=High"`.
 .surv_decode_strata_label <- function(raw_stratum, safe_to_display) {
   out <- as.character(raw_stratum)
   if (length(out) == 0L) return(character(0))
-  aliases <- names(safe_to_display)
-  if (length(aliases) > 0L) {
-    aliases <- aliases[order(nchar(aliases), decreasing = TRUE)]
-  }
-  vapply(out, function(s) {
-    if (is.na(s) || !nzchar(s)) return("")
-    res <- s
-    for (al in aliases) {
-      # Replace `svK=` at start or after `, ` or `strata(`
-      res <- gsub(paste0("(^|,\\s*|strata\\()", al, "(?==|\\))"),
-                  paste0("\\1", safe_to_display[[al]]), res, perl = TRUE)
-    }
-    jaspNg::jasp_decode(res)
-  }, character(1L), USE.NAMES = FALSE)
+  res <- jaspNg::jasp_decode_model_term(out, alias_map = .surv_as_alias_vec(safe_to_display))
+  ifelse(is.na(res), "", res)
 }
 
 #' Build a `Surv(...)` response expression string on safe alias column names.
@@ -329,10 +228,10 @@
     return(factor(rep("Full dataset", nrow(df)), levels = "Full dataset"))
   }
   if (length(subgroup_cols) == 1L) {
-    return(.surv_to_factor(df[[subgroup_cols[1L]]], observed_only = TRUE))
+    return(jaspNg::jasp_to_factor(df[[subgroup_cols[1L]]]))
   }
   # Preserve exact factor level order in each variable (never alphabetical sort)
-  facs <- lapply(subgroup_cols, function(col) .surv_to_factor(df[[col]], observed_only = TRUE))
+  facs <- lapply(subgroup_cols, function(col) jaspNg::jasp_to_factor(df[[col]]))
   codes <- lapply(facs, as.integer)
   key <- interaction(codes, drop = TRUE, lex.order = TRUE)
   # Order combined levels by first occurrence in level-order tuple
@@ -395,21 +294,34 @@
   res
 }
 
-#' Row-wise numerically stable log-sum-exp for a numeric matrix (shared by Recurrent
-#' Events Dunn-Smyth residuals and Part 2 Parametric Mixture posteriors).
+#' Row-wise numerically stable log-sum-exp (delegates 1D / 1-row inputs to
+#' `jaspStatsNg::js_log_sum_exp()`; preserves fast vectorized row-wise matrix path
+#' for EM / Dunn-Smyth hot loops).
 .surv_log_sum_exp <- function(x) {
-  if (!is.matrix(x)) x <- matrix(x, nrow = 1L)
+  if (!is.matrix(x)) return(jaspStatsNg::js_log_sum_exp(x))
+  if (nrow(x) == 1L) return(jaspStatsNg::js_log_sum_exp(x[1L, ]))
   maximum <- Reduce(pmax, lapply(seq_len(ncol(x)), function(k) x[, k]))
   out <- maximum + log(rowSums(exp(x - maximum)))
   out[!is.finite(maximum)] <- maximum[!is.finite(maximum)]
   out
 }
 
-#' Plotting positions shared by Recurrent Events and Part 2 probability plots.
+#' Plotting positions shared by Recurrent Events (uncensored `1:n`) and Part 2
+#' probability paper (fractional Johnson / KM adjusted ranks). Delegates standard
+#' `1:n` non-exact methods to `jaspStatsNg::js_plotting_positions()` while retaining
+#' exact Beta `"median"` and fractional censored rank support.
 .surv_plotting_positions <- function(rank, n, method = "median") {
+  if (identical(method, "median")) {
+    return(stats::qbeta(0.5, rank, n - rank + 1))
+  }
+  if (length(rank) == n && isTRUE(all.equal(as.numeric(rank), as.numeric(seq_len(n))))) {
+    js_m <- if (identical(method, "mean")) "weibull" else method
+    if (js_m %in% c("benard", "hazen", "weibull", "blom")) {
+      return(jaspStatsNg::js_plotting_positions(n, method = js_m))
+    }
+  }
   switch(
     method,
-    "median" = stats::qbeta(0.5, rank, n - rank + 1),
     "benard" = (rank - 0.3) / (n + 0.4),
     "hazen"  = (rank - 0.5) / n,
     "mean"   = rank / (n + 1),
@@ -531,24 +443,8 @@
   limits
 }
 
-#' Convert a `data.frame` into a list of row lists suitable for `report$table()`.
-.surv_df_to_rows <- function(df) {
-  if (is.null(df) || nrow(df) == 0L) return(list())
-  nms <- names(df)
-  lapply(seq_len(nrow(df)), function(i) {
-    row <- vector("list", length(nms))
-    names(row) <- nms
-    for (nm in nms) {
-      val <- df[[nm]][i]
-      if (is.factor(val)) val <- as.character(val)
-      row[[nm]] <- val
-    }
-    row
-  })
-}
-
-#' Emit per-observation exported columns via `report$output_column()` with
-#' non-finite sanitization and optional export-warning message table.
+#' Emit per-observation exported columns via `jaspNg::jasp_emit_output_column()`
+#' with non-finite sanitization and optional export-warning message table.
 #'
 #' Each element of `records` is `list(key = ..., name = ..., values = ..., type = "scale"|"nominal", row_ids = ..., description = ...)`.
 .surv_emit_output_columns <- function(report, target_data, records,
@@ -566,13 +462,14 @@
         vals[non_fin] <- NA_real_
       }
     }
-    report$output_column(
+    jaspNg::jasp_emit_output_column(
+      report      = report,
+      target      = target_data,
       key         = jaspNg::jasp_slug_id(rec$key),
       name        = as.character(rec$name)[1L],
       values      = vals,
-      target      = target_data,
-      column_type = col_type,
       row_ids     = rec$row_ids,
+      column_type = col_type,
       description = rec$description %||% rec$name
     )
   }

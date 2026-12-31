@@ -965,18 +965,18 @@ ParametricMixtureSurvivalAnalysisOptions <- do.call(
     lbl <- unname(s2d[[sc]])
     col_raw <- raw_df[[oc]]
     if (sc %in% time_vars) {
-      full_df[[sc]] <- .surv_coerce_numeric(col_raw, label = lbl, allow_ordinal_labels = TRUE,
-                                            allow_na = TRUE, allow_inf = identical(censoring, "interval"))
+      full_df[[sc]] <- jaspNg::jasp_coerce_numeric(col_raw, label = lbl, allow_ordinal_labels = TRUE,
+                                                   allow_na = TRUE, allow_inf = identical(censoring, "interval"))
     } else if (!is.null(wt_var) && identical(sc, wt_var)) {
-      full_df[[sc]] <- .surv_coerce_numeric(col_raw, label = lbl, allow_ordinal_labels = TRUE,
-                                            allow_na = TRUE, allow_inf = FALSE)
+      full_df[[sc]] <- jaspNg::jasp_coerce_numeric(col_raw, label = lbl, allow_ordinal_labels = TRUE,
+                                                   allow_na = TRUE, allow_inf = FALSE)
     } else if (!is.null(ev_var) && identical(sc, ev_var)) {
       full_df[[sc]] <- col_raw
     } else if (sc %in% fac_vars) {
-      full_df[[sc]] <- .surv_to_factor(col_raw, observed_only = TRUE)
+      full_df[[sc]] <- jaspNg::jasp_to_factor(col_raw)
     } else if (sc %in% cov_vars) {
-      full_df[[sc]] <- .surv_coerce_numeric(col_raw, label = lbl, allow_ordinal_labels = TRUE,
-                                            allow_na = TRUE, allow_inf = TRUE)
+      full_df[[sc]] <- jaspNg::jasp_coerce_numeric(col_raw, label = lbl, allow_ordinal_labels = TRUE,
+                                                   allow_na = TRUE, allow_inf = TRUE)
     } else {
       full_df[[sc]] <- col_raw
     }
@@ -1078,7 +1078,7 @@ ParametricMixtureSurvivalAnalysisOptions <- do.call(
 
   # Preserve exact factor level ordering after droplevels()
   for (fv in intersect(fac_vars, names(fit_df))) {
-    fit_df[[fv]] <- .surv_to_factor(fit_df[[fv]], observed_only = TRUE)
+    fit_df[[fv]] <- jaspNg::jasp_to_factor(fit_df[[fv]])
   }
 
   attr(fit_df, "missingObservations") <- as.integer(n_orig - nrow(fit_df))

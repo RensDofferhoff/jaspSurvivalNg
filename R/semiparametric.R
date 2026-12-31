@@ -137,7 +137,7 @@ SemiParametricSurvivalAnalysisOptions <- jaspNg::jasp_options(
     covariates, factors, strata, weights_col, offset_col, cluster_col, frailty_col,
     frailty_dist, frailty_method, frailty_t_df, frailty_fixed_type,
     frailty_fixed_theta, frailty_fixed_df, parsed_terms, method) {
-  .surv_with_null_pdf({
+  jaspNg::jasp_with_sandbox_guards({
     df_raw <- view$to_data_frame(include_row_id = TRUE)
     n_orig <- nrow(df_raw)
     if (n_orig == 0L) {
@@ -154,7 +154,7 @@ SemiParametricSurvivalAnalysisOptions <- jaspNg::jasp_options(
     # Build clean safe data.frame preserving exact factor level ordering
     df_safe <- data.frame(row.names = seq_len(n_orig))
     for (tv in time_vars) {
-      df_safe[[am$orig_to_safe[[tv]]]] <- .surv_coerce_numeric(
+      df_safe[[am$orig_to_safe[[tv]]]] <- jaspNg::jasp_coerce_numeric(
         df_raw[[tv]], label = am$display_by_orig[[tv]],
         allow_ordinal_labels = TRUE, allow_na = TRUE, allow_inf = FALSE
       )
@@ -163,7 +163,7 @@ SemiParametricSurvivalAnalysisOptions <- jaspNg::jasp_options(
       df_raw[[event_col]], indicator = event_indicator, allow_ordinal_labels = TRUE
     )
     for (cv in covariates) {
-      df_safe[[am$orig_to_safe[[cv]]]] <- .surv_coerce_numeric(
+      df_safe[[am$orig_to_safe[[cv]]]] <- jaspNg::jasp_coerce_numeric(
         df_raw[[cv]], label = am$display_by_orig[[cv]],
         allow_ordinal_labels = TRUE, allow_na = TRUE, allow_inf = FALSE
       )
@@ -172,17 +172,17 @@ SemiParametricSurvivalAnalysisOptions <- jaspNg::jasp_options(
     cat_cols <- cat_cols[!is.na(cat_cols) & nzchar(cat_cols)]
     for (fc in cat_cols) {
       if (!(am$orig_to_safe[[fc]] %in% names(df_safe))) {
-        df_safe[[am$orig_to_safe[[fc]]]] <- .surv_to_factor(df_raw[[fc]], observed_only = TRUE)
+        df_safe[[am$orig_to_safe[[fc]]]] <- jaspNg::jasp_to_factor(df_raw[[fc]])
       }
     }
     if (!is.null(weights_col) && nzchar(weights_col)) {
-      df_safe[[am$orig_to_safe[[weights_col]]]] <- .surv_coerce_numeric(
+      df_safe[[am$orig_to_safe[[weights_col]]]] <- jaspNg::jasp_coerce_numeric(
         df_raw[[weights_col]], label = am$display_by_orig[[weights_col]],
         allow_ordinal_labels = TRUE, allow_na = TRUE, allow_inf = FALSE
       )
     }
     if (!is.null(offset_col) && nzchar(offset_col)) {
-      df_safe[[am$orig_to_safe[[offset_col]]]] <- .surv_coerce_numeric(
+      df_safe[[am$orig_to_safe[[offset_col]]]] <- jaspNg::jasp_coerce_numeric(
         df_raw[[offset_col]], label = am$display_by_orig[[offset_col]],
         allow_ordinal_labels = TRUE, allow_na = TRUE, allow_inf = FALSE
       )
@@ -309,9 +309,9 @@ SemiParametricSurvivalAnalysisOptions <- jaspNg::jasp_options(
                               safe_to_display = am$safe_to_display)
 
     list(
-      fit_h1          = .surv_strip_model(fit_h1),
-      fit_h0          = if (inherits(fit_h0, "error")) list(error = conditionMessage(fit_h0)) else .surv_strip_model(fit_h0),
-      survfit_h1      = .surv_strip_model(sf_h1),
+      fit_h1          = jaspNg::jasp_strip_model_env(fit_h1),
+      fit_h0          = if (inherits(fit_h0, "error")) list(error = conditionMessage(fit_h0)) else jaspNg::jasp_strip_model_env(fit_h0),
+      survfit_h1      = jaspNg::jasp_strip_model_env(sf_h1),
       censoring_df    = .surv_censoring_summary(df_safe, censoring_type = censoring_type,
                                                 event_col = am$orig_to_safe[[event_col]], weights = w_num),
       time_end_vec    = as.numeric(df_safe[[time_end_safe]]),
@@ -330,7 +330,7 @@ SemiParametricSurvivalAnalysisOptions <- jaspNg::jasp_options(
 
 #' Cached Schoenfeld proportional hazards test step (`survival::cox.zph`).
 .sasp_zph_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(cox_res, transform, test_terms) {
-  .surv_with_null_pdf({
+  jaspNg::jasp_with_sandbox_guards({
     fit <- cox_res$fit_h1
     if (length(stats::coef(fit)) == 0L) return(NULL)
     survival::cox.zph(fit = fit, transform = transform, terms = isTRUE(test_terms))
@@ -541,34 +541,33 @@ SemiParametricSurvivalAnalysis <- jaspNg::jasp_analysis(
         jaspNg::jasp_col("type",  "",      "string"),
         jaspNg::jasp_col("count", "Count", "int")
       ),
-      rows    = .surv_df_to_rows(cox_res$censoring_df)
+      rows    = cox_res$censoring_df
     )
   }
 
   # 2. Cox Proportional Hazards Summary Table
   sum_rows  <- list()
   sum_notes <- character(0)
+  cast_df <- function(x) if (has_frailty) jaspNg::jasp_cell_num(x) else jaspNg::jasp_cell_int(x)
   if (h0_ok) {
     ll0 <- stats::logLik(fit_h0)
-    df0 <- attr(ll0, "df")
     sum_rows[[length(sum_rows) + 1L]] <- list(
       mod    = "H\u2080",
-      loglik = as.numeric(ll0),
-      df     = if (has_frailty) as.numeric(df0) else as.integer(round(df0)),
-      aic    = stats::AIC(fit_h0),
-      bic    = stats::BIC(fit_h0)
+      loglik = jaspNg::jasp_cell_num(ll0),
+      df     = cast_df(attr(ll0, "df")),
+      aic    = jaspNg::jasp_cell_num(stats::AIC(fit_h0)),
+      bic    = jaspNg::jasp_cell_num(stats::BIC(fit_h0))
     )
   } else if (is.list(fit_h0) && !is.null(fit_h0$error)) {
     sum_notes <- c(sum_notes, sprintf("The null model failed: %s", fit_h0$error))
   }
   ll1 <- stats::logLik(fit_h1)
-  df1 <- attr(ll1, "df")
   sum_rows[[length(sum_rows) + 1L]] <- list(
     mod    = "H\u2081",
-    loglik = as.numeric(ll1),
-    df     = if (has_frailty) as.numeric(df1) else as.integer(round(df1)),
-    aic    = stats::AIC(fit_h1),
-    bic    = stats::BIC(fit_h1)
+    loglik = jaspNg::jasp_cell_num(ll1),
+    df     = cast_df(attr(ll1, "df")),
+    aic    = jaspNg::jasp_cell_num(stats::AIC(fit_h1)),
+    bic    = jaspNg::jasp_cell_num(stats::BIC(fit_h1))
   )
   sum_notes <- c(sum_notes, sprintf("%d observations with %d events.", as.integer(fit_h1$n), as.integer(fit_h1$nevent)))
   if (cox_res$missing_n > 0L) {
@@ -606,11 +605,11 @@ SemiParametricSurvivalAnalysis <- jaspNg::jasp_analysis(
     fr_idx <- grep("frailty", rownames(fit_sum$coefficients))
     fr_rows <- if (length(fr_idx) > 0L) {
       list(list(
-        param    = cox_res$display_by_orig[[frailty]],
-        variance = as.numeric(var_est),
-        chisq    = as.numeric(fit_sum$coefficients[fr_idx[1L], "Chisq"]),
-        df       = as.numeric(fit_sum$coefficients[fr_idx[1L], "DF"]),
-        p        = as.numeric(fit_sum$coefficients[fr_idx[1L], "p"])
+        param    = jaspNg::jasp_cell_str(cox_res$display_by_orig[[frailty]], default = ""),
+        variance = jaspNg::jasp_cell_num(var_est),
+        chisq    = jaspNg::jasp_cell_num(fit_sum$coefficients[fr_idx[1L], "Chisq"]),
+        df       = jaspNg::jasp_cell_num(fit_sum$coefficients[fr_idx[1L], "DF"]),
+        p        = jaspNg::jasp_cell_num(fit_sum$coefficients[fr_idx[1L], "p"])
       ))
     } else {
       list()
@@ -644,29 +643,28 @@ SemiParametricSurvivalAnalysis <- jaspNg::jasp_analysis(
       fs <- summary(fit_h1)
       t_rows  <- list()
       t_notes <- character(0)
-      cast_df <- function(x) if (has_frailty) as.numeric(x) else as.integer(round(x))
       if (isTRUE(opts$tests_likelihood_ratio) && !is.null(fs$logtest)) {
         t_rows[[length(t_rows) + 1L]] <- list(
           test   = "Likelihood ratio",
-          chiSqr = as.numeric(fs$logtest[["test"]]),
+          chiSqr = jaspNg::jasp_cell_num(fs$logtest[["test"]]),
           df     = cast_df(fs$logtest[["df"]]),
-          p      = as.numeric(fs$logtest[["pvalue"]])
+          p      = jaspNg::jasp_cell_num(fs$logtest[["pvalue"]])
         )
       }
       if (isTRUE(opts$tests_wald) && !has_frailty && !is.null(fs$waldtest)) {
         t_rows[[length(t_rows) + 1L]] <- list(
           test   = if (isTRUE(fs$used.robust)) "Robust Wald" else "Wald",
-          chiSqr = as.numeric(fs$waldtest[["test"]]),
+          chiSqr = jaspNg::jasp_cell_num(fs$waldtest[["test"]]),
           df     = cast_df(fs$waldtest[["df"]]),
-          p      = as.numeric(fs$waldtest[["pvalue"]])
+          p      = jaspNg::jasp_cell_num(fs$waldtest[["pvalue"]])
         )
       }
       if (isTRUE(opts$tests_score) && !has_frailty && !is.null(fs$sctest)) {
         t_rows[[length(t_rows) + 1L]] <- list(
           test   = "Score",
-          chiSqr = as.numeric(fs$sctest[["test"]]),
+          chiSqr = jaspNg::jasp_cell_num(fs$sctest[["test"]]),
           df     = cast_df(fs$sctest[["df"]]),
-          p      = as.numeric(fs$sctest[["pvalue"]])
+          p      = jaspNg::jasp_cell_num(fs$sctest[["pvalue"]])
         )
       }
       if (isTRUE(fs$used.robust) && (isTRUE(opts$tests_likelihood_ratio) || isTRUE(opts$tests_score))) {
@@ -683,15 +681,15 @@ SemiParametricSurvivalAnalysis <- jaspNg::jasp_analysis(
     if (h0_ok && !is.null(fit_h0$concordance)) {
       mf_rows[[length(mf_rows) + 1L]] <- list(
         mod                 = "H\u2080",
-        concordanceEstimate = as.numeric(fit_h0$concordance[["concordance"]]),
-        concordanceSe       = as.numeric(fit_h0$concordance[["std"]])
+        concordanceEstimate = jaspNg::jasp_cell_num(fit_h0$concordance[["concordance"]]),
+        concordanceSe       = jaspNg::jasp_cell_num(fit_h0$concordance[["std"]])
       )
     }
     if (!is.null(fit_h1$concordance)) {
       mf_rows[[length(mf_rows) + 1L]] <- list(
         mod                 = "H\u2081",
-        concordanceEstimate = as.numeric(fit_h1$concordance[["concordance"]]),
-        concordanceSe       = as.numeric(fit_h1$concordance[["std"]])
+        concordanceEstimate = jaspNg::jasp_cell_num(fit_h1$concordance[["concordance"]]),
+        concordanceSe       = jaspNg::jasp_cell_num(fit_h1$concordance[["std"]])
       )
     }
     report$table(
@@ -752,7 +750,7 @@ SemiParametricSurvivalAnalysis <- jaspNg::jasp_analysis(
       id        = "estimates_table",
       title     = "Cox Proportional Hazards Estimates Table",
       columns   = est_cols,
-      rows      = .surv_df_to_rows(est_df),
+      rows      = jaspNg::jasp_df_to_rows(est_df),
       footnotes = est_notes
     )
   }
@@ -786,7 +784,7 @@ SemiParametricSurvivalAnalysis <- jaspNg::jasp_analysis(
       id        = "hazard_ratio_table",
       title     = "Hazard Ratios Estimates Table",
       columns   = hr_cols,
-      rows      = .surv_df_to_rows(hr_df),
+      rows      = jaspNg::jasp_df_to_rows(hr_df),
       footnotes = hr_notes
     )
   }
@@ -861,7 +859,7 @@ SemiParametricSurvivalAnalysis <- jaspNg::jasp_analysis(
             jaspNg::jasp_col("df",    "df",         df_type),
             jaspNg::jasp_col("p",     "p",          "pvalue")
           ),
-          rows      = .surv_df_to_rows(ph_df),
+          rows      = ph_df,
           footnotes = c(sprintf("Tests are performed using the %s survival times transformation.", opts$proportional_hazards_transformation))
         )
       }

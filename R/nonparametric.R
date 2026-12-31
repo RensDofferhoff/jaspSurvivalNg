@@ -55,16 +55,16 @@ NonParametricSurvivalAnalysisOptions <- jaspNg::jasp_options(
   am <- .surv_make_alias_map(all_cols, data_or_view = view, prefix = "sv")
 
   time_lbl <- am$display_by_orig[[time_col]]
-  time_vec <- .surv_coerce_numeric(df_raw[[time_col]], label = time_lbl,
-                                   allow_ordinal_labels = TRUE, allow_na = TRUE, allow_inf = FALSE)
+  time_vec <- jaspNg::jasp_coerce_numeric(df_raw[[time_col]], label = time_lbl,
+                                          allow_ordinal_labels = TRUE, allow_na = TRUE, allow_inf = FALSE)
   ev_vec   <- .surv_recode_event_status(df_raw[[event_col]], indicator = event_indicator,
                                         allow_ordinal_labels = TRUE)
 
   w_vec <- NULL
   if (!is.null(weights_col) && nzchar(weights_col)) {
     w_lbl <- am$display_by_orig[[weights_col]]
-    w_vec <- .surv_coerce_numeric(df_raw[[weights_col]], label = w_lbl,
-                                  allow_ordinal_labels = TRUE, allow_na = TRUE, allow_inf = FALSE)
+    w_vec <- jaspNg::jasp_coerce_numeric(df_raw[[weights_col]], label = w_lbl,
+                                         allow_ordinal_labels = TRUE, allow_na = TRUE, allow_inf = FALSE)
   }
 
   df_safe <- data.frame(
@@ -75,7 +75,7 @@ NonParametricSurvivalAnalysisOptions <- jaspNg::jasp_options(
   names(df_safe) <- c(am$orig_to_safe[[time_col]], am$orig_to_safe[[event_col]])
 
   for (sc in strata_cols) {
-    df_safe[[am$orig_to_safe[[sc]]]] <- .surv_to_factor(df_raw[[sc]], observed_only = TRUE)
+    df_safe[[am$orig_to_safe[[sc]]]] <- jaspNg::jasp_to_factor(df_raw[[sc]])
   }
   if (!is.null(w_vec)) {
     df_safe[[am$orig_to_safe[[weights_col]]]] <- w_vec
@@ -121,7 +121,7 @@ NonParametricSurvivalAnalysisOptions <- jaspNg::jasp_options(
 .sanp_fit_km_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(view, time_col, event_col,
                                                                        event_indicator, strata_cols,
                                                                        weights_col, estimator) {
-  .surv_with_null_pdf({
+  jaspNg::jasp_with_sandbox_guards({
     prep <- .sanp_prepare_data(view, time_col, event_col, event_indicator, strata_cols, weights_col)
     df_safe <- prep$df_safe
     rhs <- if (length(prep$strata_safe) == 0L) "1" else paste(prep$strata_safe, collapse = " + ")
@@ -161,7 +161,7 @@ NonParametricSurvivalAnalysisOptions <- jaspNg::jasp_options(
     cens_df <- .surv_censoring_summary(df_safe, censoring_type = "right", event_col = prep$event_safe)
 
     list(
-      fit             = .surv_strip_model(fit),
+      fit             = jaspNg::jasp_strip_model_env(fit),
       summary_df      = summary_df,
       censoring_df    = cens_df,
       times           = as.numeric(df_safe[[prep$time_safe]]),
@@ -176,7 +176,7 @@ NonParametricSurvivalAnalysisOptions <- jaspNg::jasp_options(
 .sanp_fit_survdiff_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(view, time_col, event_col,
                                                                              event_indicator, strata_cols,
                                                                              weights_col, rho) {
-  .surv_with_null_pdf({
+  jaspNg::jasp_with_sandbox_guards({
     prep <- .sanp_prepare_data(view, time_col, event_col, event_indicator, strata_cols, weights_col)
     rhs <- paste(prep$strata_safe, collapse = " + ")
     lhs <- .surv_build_surv_expr("right", time_col = prep$time_safe, event_col = prep$event_safe)
@@ -289,7 +289,7 @@ NonParametricSurvivalAnalysis <- jaspNg::jasp_analysis(
         jaspNg::jasp_col("type",  "",      "string"),
         jaspNg::jasp_col("count", "Count", "int")
       ),
-      rows    = .surv_df_to_rows(km_res$censoring_df)
+      rows    = km_res$censoring_df
     )
   }
 
@@ -302,7 +302,7 @@ NonParametricSurvivalAnalysis <- jaspNg::jasp_analysis(
     id        = "summary_table",
     title     = "Kaplan-Meier Summary Table",
     columns   = km_cols,
-    rows      = .surv_df_to_rows(km_res$summary_df),
+    rows      = km_res$summary_df,
     footnotes = km_notes
   )
 
@@ -354,10 +354,10 @@ NonParametricSurvivalAnalysis <- jaspNg::jasp_analysis(
           test_notes <- c(test_notes, sprintf("Warning (%s): %s", ts$title, conditionMessage(res)))
         } else {
           test_rows[[length(test_rows) + 1L]] <- list(
-            test   = ts$title,
-            chiSqr = res$chisq,
-            df     = res$df,
-            p      = res$p
+            test   = jaspNg::jasp_cell_str(ts$title, default = ""),
+            chiSqr = jaspNg::jasp_cell_num(res$chisq),
+            df     = jaspNg::jasp_cell_int(res$df),
+            p      = jaspNg::jasp_cell_num(res$p)
           )
         }
       }
@@ -447,7 +447,7 @@ NonParametricSurvivalAnalysis <- jaspNg::jasp_analysis(
     )
 
     if (is.null(s_lt$strata)) {
-      report$table(id = "life_table", title = "Life Table", columns = lt_cols, rows = .surv_df_to_rows(lt_df))
+      report$table(id = "life_table", title = "Life Table", columns = lt_cols, rows = lt_df)
     } else {
       strata_dec <- .surv_decode_strata_label(as.character(s_lt$strata), km_res$safe_to_display)
       strata_ord <- unique(.surv_decode_strata_label(levels(s_lt$strata), km_res$safe_to_display))
@@ -460,7 +460,7 @@ NonParametricSurvivalAnalysis <- jaspNg::jasp_analysis(
           id      = paste0("life_table_", i),
           title   = st,
           columns = lt_cols,
-          rows    = .surv_df_to_rows(sub_lt)
+          rows    = sub_lt
         )
         child_rep$to_document()$nodes[[1L]]
       })

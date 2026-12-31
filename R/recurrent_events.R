@@ -313,7 +313,7 @@ RecurrentEventAnalysisOptions <- jaspNg::jasp_options(
     }
     ll_df <- as.integer(attr(stats::logLik(mod_obj), "df"))
     # Strip bulky model environments for clean CAS serialization
-    native$model <- .surv_strip_model(native$model)
+    native$model <- jaspNg::jasp_strip_model_env(native$model)
   } else if (identical(model, "logLinear")) {
     estimates  <- c(native$params$a - log(scale), native$params$b / scale)
     jac        <- diag(c(1, 1 / scale))
@@ -380,7 +380,7 @@ RecurrentEventAnalysisOptions <- jaspNg::jasp_options(
 .sare_fit_all_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(
     view, time_col, count_col, subgroup_cols, time_type, model, estimation_method,
     use_breaks, breaks_text, set_seed, seed) {
-  .surv_with_null_pdf({
+  jaspNg::jasp_with_sandbox_guards({
     df_raw <- view$to_data_frame(include_row_id = TRUE)
     n_orig <- nrow(df_raw)
     if (n_orig == 0L) {
@@ -394,16 +394,16 @@ RecurrentEventAnalysisOptions <- jaspNg::jasp_options(
     }
 
     time_lbl <- tryCatch(view$display_name(time_col), error = function(e) jaspNg::jasp_decode(time_col))
-    time_vec <- .surv_coerce_numeric(df_raw[[time_col]], label = time_lbl,
-                                     allow_ordinal_labels = TRUE, allow_na = FALSE, allow_inf = FALSE)
+    time_vec <- jaspNg::jasp_coerce_numeric(df_raw[[time_col]], label = time_lbl,
+                                            allow_ordinal_labels = TRUE, allow_na = FALSE, allow_inf = FALSE)
     if (any(time_vec <= 0)) {
       jaspNg::jasp_validation_error("All times must be finite and greater than zero.")
     }
 
     if (!is.null(count_col) && nzchar(count_col)) {
       cnt_lbl <- tryCatch(view$display_name(count_col), error = function(e) jaspNg::jasp_decode(count_col))
-      cnt_vec <- .surv_coerce_numeric(df_raw[[count_col]], label = cnt_lbl,
-                                      allow_ordinal_labels = TRUE, allow_na = FALSE, allow_inf = FALSE)
+      cnt_vec <- jaspNg::jasp_coerce_numeric(df_raw[[count_col]], label = cnt_lbl,
+                                             allow_ordinal_labels = TRUE, allow_na = FALSE, allow_inf = FALSE)
       if (any(cnt_vec < 0 | !.surv_is_whole_number(cnt_vec))) {
         jaspNg::jasp_validation_error("Event counts must be finite, non-negative integers.")
       }
@@ -465,7 +465,7 @@ RecurrentEventAnalysisOptions <- jaspNg::jasp_options(
 
 #' Cached Dunn-Smyth randomized quantile residuals step (shared by diagnostics, probability plot, and export).
 .sare_quantile_residuals_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(fit_bundle, set_seed, seed) {
-  .surv_with_null_pdf({
+  jaspNg::jasp_with_sandbox_guards({
     valid_fits <- Filter(function(f) is.null(f$error), fit_bundle$fits)
     jaspNg::jasp_with_optional_seed(set_seed, seed, {
       lapply(valid_fits, function(f) {
@@ -482,11 +482,11 @@ RecurrentEventAnalysisOptions <- jaspNg::jasp_options(
 .sare_mcf_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(view, time_col, count_col,
                                                                    unit_id_col, subgroup_cols,
                                                                    time_type, conf_level) {
-  .surv_with_null_pdf({
+  jaspNg::jasp_with_sandbox_guards({
     df_raw <- view$to_data_frame(include_row_id = FALSE)
-    time_vec <- .surv_coerce_numeric(df_raw[[time_col]], label = "Time", allow_ordinal_labels = TRUE, allow_na = FALSE)
+    time_vec <- jaspNg::jasp_coerce_numeric(df_raw[[time_col]], label = "Time", allow_ordinal_labels = TRUE, allow_na = FALSE)
     cnt_vec <- if (!is.null(count_col) && nzchar(count_col)) {
-      .surv_coerce_numeric(df_raw[[count_col]], label = "Event Count", allow_ordinal_labels = TRUE, allow_na = FALSE)
+      jaspNg::jasp_coerce_numeric(df_raw[[count_col]], label = "Event Count", allow_ordinal_labels = TRUE, allow_na = FALSE)
     } else {
       rep(1, nrow(df_raw))
     }
@@ -774,7 +774,7 @@ RecurrentEventAnalysisOptions <- jaspNg::jasp_options(
 .sare_predict_one_step <- jaspNg::jasp_step(cache = "auto") %jasp% function(
     rec, measure, for_plot, grid, intervals, t_from, t_step, t_to, t_pct, t_vals,
     round_times, x_transform, ci_level, ci_direction, mission_duration) {
-  .surv_with_null_pdf({
+  jaspNg::jasp_with_sandbox_guards({
     tryCatch({
       ts <- .sare_eval_times(rec, grid, intervals, t_from, t_step, t_to, t_pct, t_vals,
                              round_times, x_transform, for_plot = for_plot)
@@ -894,10 +894,10 @@ RecurrentEventAnalysis <- jaspNg::jasp_analysis(
       ev_tot <- sum(f$raw_counts)
       fu_t   <- if (identical(opts$time_type, "interval")) sum(f$raw_time) else max(f$raw_time)
       row <- list(
-        intervals                       = as.integer(length(f$rows)),
-        events                          = as.integer(round(ev_tot)),
-        time                            = as.numeric(fu_t),
-        cumulativeMeanTimeBetweenEvents = as.numeric(fu_t / ev_tot)
+        intervals                       = jaspNg::jasp_cell_int(length(f$rows)),
+        events                          = jaspNg::jasp_cell_int(ev_tot),
+        time                            = jaspNg::jasp_cell_num(fu_t),
+        cumulativeMeanTimeBetweenEvents = jaspNg::jasp_cell_num(fu_t / ev_tot)
       )
       if (has_sg) row <- c(list(subgroup = f$label), row)
       row
@@ -909,13 +909,13 @@ RecurrentEventAnalysis <- jaspNg::jasp_analysis(
   if (isTRUE(opts$model_summary) || fit_issues) {
     s_rows <- lapply(all_fits, function(f) {
       if (!is.null(f$error)) {
-        row <- list(logLik = NA_real_, df = NA_integer_, aic = NA_real_, bic = NA_real_)
+        row <- list(logLik = NULL, df = NULL, aic = NULL, bic = NULL)
       } else {
         row <- list(
-          logLik = f$summaryStats$logLik,
-          df     = as.integer(f$summaryStats$df),
-          aic    = f$summaryStats$aic,
-          bic    = f$summaryStats$bic
+          logLik = jaspNg::jasp_cell_num(f$summaryStats$logLik),
+          df     = jaspNg::jasp_cell_int(f$summaryStats$df),
+          aic    = jaspNg::jasp_cell_num(f$summaryStats$aic),
+          bic    = jaspNg::jasp_cell_num(f$summaryStats$bic)
         )
       }
       if (has_sg) row <- c(list(subgroup = f$label), row)
@@ -961,10 +961,10 @@ RecurrentEventAnalysis <- jaspNg::jasp_analysis(
       if (identical(ci_dir, "upper")) lo[] <- NA_real_
       lbls <- .sare_coef_labels(f)
       for (k in seq_along(ests)) {
-        r <- list(parameter = lbls[k], estimate = as.numeric(ests[k]), se = as.numeric(se[k]))
+        r <- list(parameter = lbls[k], estimate = jaspNg::jasp_cell_num(ests[k]), se = jaspNg::jasp_cell_num(se[k]))
         if (isTRUE(opts$coefficients_confidence_intervals)) {
-          if (!identical(ci_dir, "upper")) r$lower <- as.numeric(lo[k])
-          if (!identical(ci_dir, "lower")) r$upper <- as.numeric(hi[k])
+          if (!identical(ci_dir, "upper")) r$lower <- jaspNg::jasp_cell_num(lo[k])
+          if (!identical(ci_dir, "lower")) r$upper <- jaspNg::jasp_cell_num(hi[k])
         }
         if (has_sg) r <- c(list(subgroup = if (k == 1L) f$label else ""), r)
         coef_rows[[length(coef_rows) + 1L]] <- r
@@ -980,51 +980,39 @@ RecurrentEventAnalysis <- jaspNg::jasp_analysis(
 
   # 4. Coefficients Covariance Matrix
   if (isTRUE(opts$coefficients_covariance_matrix) && length(valid_fits) > 0L) {
-    cov_children <- lapply(seq_along(valid_fits), function(i) {
-      f <- valid_fits[[i]]
+    build_cov <- function(f) {
       p_lbls <- .sare_coef_labels(f)
-      c_cols <- c(
-        list(jaspNg::jasp_col("parameter", "", "string")),
-        lapply(seq_along(p_lbls), function(j) jaspNg::jasp_col(paste0("p", j), p_lbls[j], "number"))
+      list(
+        cols = c(
+          list(jaspNg::jasp_col("parameter", "", "string")),
+          lapply(seq_along(p_lbls), function(j) jaspNg::jasp_col(paste0("p", j), p_lbls[j], "number"))
+        ),
+        rows = if (isTRUE(f$inferenceAvailable)) {
+          lapply(seq_along(p_lbls), function(r_i) {
+            row <- list(parameter = p_lbls[r_i])
+            for (c_j in seq_along(p_lbls)) row[[paste0("p", c_j)]] <- jaspNg::jasp_cell_num(f$covariance[r_i, c_j])
+            row
+          })
+        } else list(),
+        notes = if (isTRUE(f$inferenceAvailable)) {
+          c("The covariance matrix uses the same reported parameter scale as the coefficient estimates.")
+        } else {
+          c("A reliable covariance matrix is unavailable.")
+        }
       )
-      c_rows <- if (isTRUE(f$inferenceAvailable)) {
-        lapply(seq_along(p_lbls), function(r_i) {
-          row <- list(parameter = p_lbls[r_i])
-          for (c_j in seq_along(p_lbls)) row[[paste0("p", c_j)]] <- as.numeric(f$covariance[r_i, c_j])
-          row
-        })
-      } else {
-        list()
-      }
-      c_notes <- if (!isTRUE(f$inferenceAvailable)) {
-        c("A reliable covariance matrix is unavailable.")
-      } else {
-        c("The covariance matrix uses the same reported parameter scale as the coefficient estimates.")
-      }
-      t_title <- if (length(valid_fits) == 1L) "Coefficients Covariance Matrix" else f$label
-      c_rep <- jaspNg::jasp_report()
-      c_rep$table(id = paste0("covariance_", i), title = t_title, columns = c_cols, rows = c_rows, footnotes = c_notes)
-      c_rep$to_document()$nodes[[1L]]
-    })
-    if (length(cov_children) == 1L) {
-      f1 <- valid_fits[[1L]]
-      p_lbls <- .sare_coef_labels(f1)
-      c_cols <- c(
-        list(jaspNg::jasp_col("parameter", "", "string")),
-        lapply(seq_along(p_lbls), function(j) jaspNg::jasp_col(paste0("p", j), p_lbls[j], "number"))
-      )
-      c_rows <- if (isTRUE(f1$inferenceAvailable)) {
-        lapply(seq_along(p_lbls), function(r_i) {
-          row <- list(parameter = p_lbls[r_i])
-          for (c_j in seq_along(p_lbls)) row[[paste0("p", c_j)]] <- as.numeric(f1$covariance[r_i, c_j])
-          row
-        })
-      } else {
-        list()
-      }
-      report$table("covariance_matrix", "Coefficients Covariance Matrix", columns = c_cols, rows = c_rows,
-                   footnotes = c("The covariance matrix uses the same reported parameter scale as the coefficient estimates."))
+    }
+    if (length(valid_fits) == 1L) {
+      cv <- build_cov(valid_fits[[1L]])
+      report$table("covariance_matrix", "Coefficients Covariance Matrix",
+                   columns = cv$cols, rows = cv$rows, footnotes = cv$notes)
     } else {
+      cov_children <- lapply(seq_along(valid_fits), function(i) {
+        cv <- build_cov(valid_fits[[i]])
+        c_rep <- jaspNg::jasp_report()
+        c_rep$table(id = paste0("covariance_", i), title = valid_fits[[i]]$label,
+                    columns = cv$cols, rows = cv$rows, footnotes = cv$notes)
+        c_rep$to_document()$nodes[[1L]]
+      })
       report$section("covariance_matrices", "Coefficients Covariance Matrix", children = cov_children)
     }
   }
@@ -1049,7 +1037,13 @@ RecurrentEventAnalysis <- jaspNg::jasp_analysis(
         grs    <- as.numeric(f$native$growth_rate)
         lams   <- as.numeric(f$native$lambdas[, "Est."])
         for (k in seq_along(slopes)) {
-          r <- list(segment = as.integer(k), slope = slopes[k], slopeSe = ses[k], growthRate = grs[k], scale = lams[k])
+          r <- list(
+            segment    = jaspNg::jasp_cell_int(k),
+            slope      = jaspNg::jasp_cell_num(slopes[k]),
+            slopeSe    = jaspNg::jasp_cell_num(ses[k]),
+            growthRate = jaspNg::jasp_cell_num(grs[k]),
+            scale      = jaspNg::jasp_cell_num(lams[k])
+          )
           if (has_sg) r <- c(list(subgroup = if (k == 1L) f$label else ""), r)
           seg_rows[[length(seg_rows) + 1L]] <- r
         }
@@ -1071,7 +1065,11 @@ RecurrentEventAnalysis <- jaspNg::jasp_analysis(
         bps <- .sare_breakpoints(f)
         ses <- if (isTRUE(f$inferenceAvailable)) as.numeric(f$native$model$psi[, "St.Err"]) else rep(NA_real_, length(bps))
         for (k in seq_along(bps)) {
-          r <- list(changePoint = as.integer(k), time = bps[k], logTimeSe = ses[k])
+          r <- list(
+            changePoint = jaspNg::jasp_cell_int(k),
+            time        = jaspNg::jasp_cell_num(bps[k]),
+            logTimeSe   = jaspNg::jasp_cell_num(ses[k])
+          )
           if (has_sg) r <- c(list(subgroup = if (k == 1L) f$label else ""), r)
           cp_rows[[length(cp_rows) + 1L]] <- r
         }
@@ -1134,7 +1132,7 @@ RecurrentEventAnalysis <- jaspNg::jasp_analysis(
         )
       )
       mcf_df_tbl <- if (isTRUE(mcf_res$has_subgroups)) mcf_res$df else mcf_res$df[, c("time", "mcf", "lower", "upper"), drop = FALSE]
-      report$table("mcf_table", "Non-Parametric Mean Cumulative Function (MCF)", columns = mcf_cols, rows = .surv_df_to_rows(mcf_df_tbl))
+      report$table("mcf_table", "Non-Parametric Mean Cumulative Function (MCF)", columns = mcf_cols, rows = mcf_df_tbl)
       sp_mcf <- .surv_plot_mcf(
         time          = mcf_res$df$time,
         mcf           = mcf_res$df$mcf,
@@ -1425,7 +1423,7 @@ RecurrentEventAnalysis <- jaspNg::jasp_analysis(
         }
 
         report$table(id = tbl_id, title = tbl_ttl, columns = t_cols,
-                     rows = if (!is.null(out_df)) .surv_df_to_rows(out_df) else list(),
+                     rows = jaspNg::jasp_df_to_rows(out_df),
                      footnotes = unique(notes))
       }
     }

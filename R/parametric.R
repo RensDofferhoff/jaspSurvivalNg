@@ -226,10 +226,10 @@
 
   if (!is.null(data) && nrow(data) > 0L) {
     if (isTRUE(options[["modelSummaryAicWeights"]]) && compare && ("aic" %in% names(data))) {
-      data$aicWeight <- .sap_ic_weights(data[["aic"]])
+      data$aicWeight <- jaspStatsNg::js_ic_weights(data[["aic"]])
     }
     if (isTRUE(options[["modelSummaryBicWeights"]]) && compare && ("bic" %in% names(data))) {
-      data$bicWeight <- .sap_ic_weights(data[["bic"]])
+      data$bicWeight <- jaspStatsNg::js_ic_weights(data[["bic"]])
     }
     rank_by <- options[["modelSummaryRankModelsBy"]]
     if (isTRUE(options[["modelSummaryRankModels"]]) && compare && (rank_by %in% names(data))) {
@@ -256,7 +256,7 @@
   col_keys <- vapply(cols, `[[`, character(1L), "key")
   rows <- if (!is.null(data) && nrow(data) > 0L) {
     for (ck in setdiff(col_keys, names(data))) data[[ck]] <- NA
-    .surv_df_to_rows(data[, col_keys, drop = FALSE])
+    data[, col_keys, drop = FALSE]
   } else list()
 
   list(columns = cols, rows = rows, footnotes = as.list(unique(notes[nzchar(notes)])))
@@ -319,7 +319,7 @@
     notes <- c(notes, "A likelihood-ratio test is reported only when the second model extends the first model. Compare non-nested relationships using AIC or BIC.")
   }
   col_keys <- vapply(cols, `[[`, character(1L), "key")
-  list(columns = cols, rows = .surv_df_to_rows(data[, col_keys, drop = FALSE]), footnotes = as.list(notes))
+  list(columns = cols, rows = data[, col_keys, drop = FALSE], footnotes = as.list(notes))
 }
 
 .sap_build_coefficients_table <- function(fits, options) {
@@ -445,7 +445,7 @@
 
   col_keys <- vapply(cols, `[[`, character(1L), "key")
   for (ck in setdiff(col_keys, names(data))) data[[ck]] <- NA
-  list(columns = cols, rows = .surv_df_to_rows(data[, col_keys, drop = FALSE]), footnotes = as.list(unique(notes[nzchar(notes)])))
+  list(columns = cols, rows = data[, col_keys, drop = FALSE], footnotes = as.list(unique(notes[nzchar(notes)])))
 }
 
 .sap_build_covariance_table <- function(fit, options) {
@@ -474,7 +474,7 @@
     notes <- c(notes, "The v parameters are conditional stick-breaking weights on the logit scale, not the component mixing probabilities reported in the coefficients table.")
   }
   all_keys <- vapply(cols, `[[`, character(1L), "key")
-  list(columns = cols, rows = .surv_df_to_rows(df[, all_keys, drop = FALSE]), footnotes = as.list(notes))
+  list(columns = cols, rows = df[, all_keys, drop = FALSE], footnotes = as.list(notes))
 }
 
 .sap_build_equations_table <- function(fits, options) {
@@ -517,7 +517,7 @@
   all_keys <- vapply(cols, `[[`, character(1L), "key")
   for (ck in setdiff(all_keys, names(data))) data[[ck]] <- NA
   notes <- .sap_collect_fit_errors(fits, options)
-  list(columns = cols, rows = .surv_df_to_rows(data[, all_keys, drop = FALSE]), footnotes = as.list(notes))
+  list(columns = cols, rows = data[, all_keys, drop = FALSE], footnotes = as.list(notes))
 }
 
 # ---- Mixture-Specific Tables Builders ---------------------------------------
@@ -549,7 +549,7 @@
     notes <- c(notes, "The component means and medians correspond to the baseline design (reference factor levels and zero covariates).")
   }
   all_keys <- vapply(cols, `[[`, character(1L), "key")
-  list(columns = cols, rows = .surv_df_to_rows(data[, all_keys, drop = FALSE]), footnotes = as.list(notes))
+  list(columns = cols, rows = data[, all_keys, drop = FALSE], footnotes = as.list(notes))
 }
 
 .sapm_build_classification_table <- function(fit, options) {
@@ -592,7 +592,7 @@
     rel_ent
   )
   all_keys <- vapply(cols, `[[`, character(1L), "key")
-  list(columns = cols, rows = .surv_df_to_rows(data[, all_keys, drop = FALSE]), footnotes = list(notes))
+  list(columns = cols, rows = data[, all_keys, drop = FALSE], footnotes = list(notes))
 }
 
 .sapm_build_diagnostics_table <- function(fits, options) {
@@ -645,7 +645,7 @@
   if (is.null(data) || nrow(data) == 0L) return(NULL)
   all_keys <- vapply(cols, `[[`, character(1L), "key")
   for (ck in setdiff(all_keys, names(data))) data[[ck]] <- NA
-  list(columns = cols, rows = .surv_df_to_rows(data[, all_keys, drop = FALSE]), footnotes = list())
+  list(columns = cols, rows = data[, all_keys, drop = FALSE], footnotes = list())
 }
 
 # ---- Predictions Report Emission (Variables Mode & Custom Mode) -------------
@@ -1082,7 +1082,7 @@
   notes <- unique(c(unlist(lapply(recs, `[[`, "notes"), use.names = FALSE), .sap_pred_condition_notes(fit, options)))
   all_keys <- vapply(cols, `[[`, character(1L), "key")
   for (ck in setdiff(all_keys, names(data))) data[[ck]] <- NA
-  list(columns = cols, rows = .surv_df_to_rows(data[, all_keys, drop = FALSE]), footnotes = as.list(notes[nzchar(notes)]))
+  list(columns = cols, rows = data[, all_keys, drop = FALSE], footnotes = as.list(notes[nzchar(notes)]))
 }
 
 .sap_emit_custom_predictions <- function(report, tree, original_df, fitting_df, pred_ds, alias_map, options) {
@@ -1234,7 +1234,7 @@
             notes <- unique(c(rec$warnings, rec$referenceNotes,
                               if (rec$omitted > 0L) sprintf("%d observations have missing or unsupported predictor values and were not predicted.", rec$omitted)))
             target$table(id = jaspNg::jasp_slug_id(tbl_id), title = tbl_title, columns = cols,
-                         rows = .surv_df_to_rows(tdf[, all_keys, drop = FALSE]), footnotes = as.list(notes))
+                         rows = tdf[, all_keys, drop = FALSE], footnotes = as.list(notes))
           }
 
           lt_idx <- which(vapply(spec$measures, function(x) identical(x$kind, "lifetime"), logical(1L)))
@@ -1709,8 +1709,12 @@
   analysis_type <- match.arg(analysis_type)
   report <- jaspNg::jasp_report()
 
-  primary_ds <- datasets$data %||% if (length(datasets) > 0L) datasets[[1L]] else NULL
-  pred_ds    <- datasets$predictionData %||% NULL
+  primary_ds <- jaspNg::jasp_resolve_dataset(datasets, slot = "data", index = 1L, fallback_first = TRUE)
+  pred_ds    <- if (is.list(datasets) && !inherits(datasets, "jasp_dataset") && !inherits(datasets, "jasp_dataset_view")) {
+    jaspNg::jasp_resolve_dataset(datasets, slot = "predictionData", fallback_first = FALSE)
+  } else {
+    NULL
+  }
   if (is.null(primary_ds)) {
     report$callout(id = "no_data", title = "Survival Analysis", content = "No primary dataset provided.", level = "info")
     return(report)
@@ -1769,7 +1773,7 @@
       jaspNg::jasp_col("count", "Count", "int")
     )
     cs_cols <- Filter(Negate(is.null), cs_cols)
-    report$table(id = "censoring_summary", title = "Censoring Summary", columns = cs_cols, rows = .surv_df_to_rows(cs_df))
+    report$table(id = "censoring_summary", title = "Censoring Summary", columns = cs_cols, rows = cs_df)
   }
 
   # Fit all requested (subgroup, distribution, components, model) cells via granular CAS steps

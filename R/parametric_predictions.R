@@ -1373,7 +1373,7 @@
   } else if (identical(bt, "fd") && grDevices::nclass.FD(tm) > 5000L) {
     bt <- 5000L
   }
-  h <- .surv_with_null_pdf(graphics::hist(tm, breaks = bt, plot = FALSE))
+  h <- jaspNg::jasp_with_sandbox_guards(graphics::hist(tm, breaks = bt, plot = FALSE))
   brks <- unique(if (log_t) h[["breaks"]] else pmax(0, h[["breaks"]]))
   occ <- cut(tm, breaks = brks, include.lowest = TRUE, labels = FALSE)
   if (length(unique(occ[!is.na(occ)])) < 2L) return(NULL)
