@@ -1,0 +1,58 @@
+Package: jaspSurvivalNg
+Type: Package
+Title: NEO JASP Survival Module (R NG SDK)
+Version: 0.1.0
+Authors@R: c(
+    person("JASP", "Team", email = "info@jasp-stats.org", role = c("aut", "cre"))
+  )
+Description: R Next-Generation port of jaspSurvival covering Non-Parametric Survival
+    Analysis (Kaplan-Meier, log-rank, Peto-Peto, Fleming-Harrington, life tables),
+    Semi-Parametric Cox Proportional Hazards Regression (right and counting-process
+    censoring, Efron/Breslow/exact ties, strata, weights, cluster, frailty, Schoenfeld
+    proportional hazards tests and residual diagnostics), Parametric Survival Analysis
+    (10 flexsurv distributions, right/left/interval/counting censoring, predictor
+    transformations including Arrhenius/Eyring/polynomial/natural spline, factor
+    contrasts, ancillary regressions, parameter restrictions, predictions, contours,
+    probability paper and density diagnostics), Parametric Mixture Survival Analysis
+    (1-4 component finite mixtures with multi-start EM + direct optimization, spread
+    constraints, classification and estimation diagnostics), and Recurrent Event
+    Analysis (ReliaGrowR Duane, Crow-AMSAA, log-linear NHPP, piecewise NHPP, MCF,
+    predictions, randomized quantile residuals, and dataset column exports) with
+    automatic content-addressed step caching, D11-safe CRAN bridge aliasing,
+    declarative column outputs, and theme-free interactive Vega-Lite v6 plots via
+    jaspGraphsNg.
+License: GPL (>= 2)
+Encoding: UTF-8
+Imports:
+    ReliaGrowR,
+    flexsurv,
+    grDevices,
+    jaspGraphsNg,
+    jaspNg,
+    jaspStatsNg,
+    splines,
+    stats,
+    survival,
+    utils
+Suggests:
+    jsonlite,
+    testthat
+Config/testthat/edition: 3
+Collate:
+    'common.R'
+    'plots_common.R'
+    'nonparametric.R'
+    'semiparametric.R'
+    'recurrent_events.R'
+    'parametric_options.R'
+    'parametric_engine.R'
+    'parametric_mixture_engine.R'
+    'parametric_steps.R'
+    'parametric_predictions.R'
+    'parametric_plots.R'
+    'parametric.R'
+    'zzz.R'
+Remotes:
+    RensDofferhoff/jaspNg,
+    RensDofferhoff/jaspGraphsNg,
+    RensDofferhoff/jaspStatsNg

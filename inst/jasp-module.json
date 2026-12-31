@@ -1,0 +1,16 @@
+{
+  "protocol_version": 2,
+  "runner": "r-ng",
+  "runtime": "r-ng",
+  "name": "jaspSurvivalNg",
+  "package": "jaspSurvivalNg",
+  "version": "0.1.0",
+  "minJaspVersion": "0.96.0",
+  "analyses": [
+    "NonParametricSurvivalAnalysis",
+    "SemiParametricSurvivalAnalysis",
+    "ParametricSurvivalAnalysis",
+    "ParametricMixtureSurvivalAnalysis",
+    "RecurrentEventAnalysis"
+  ]
+}
