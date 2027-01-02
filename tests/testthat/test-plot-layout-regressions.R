@@ -151,3 +151,54 @@ testthat::test_that("ParametricSurvivalAnalysis prediction and density plots enc
   testthat::expect_gte(y_dom[2L], max(dens_v))
   testthat::expect_gte(y_vals[length(y_vals)], max(dens_v))
 })
+
+testthat::test_that("NonParametricSurvivalAnalysis cumhaz uses -log(S) matching CI, retains S=0 step, and avoids crowded x-ticks", {
+  df <- data.frame(
+    time   = c(10.0, 20.0, 40.0, 59.5, 64.0, 15.0, 35.0, 60.0, 90.0, 117.0),
+    status = factor(c("Event", "Event", "Event", "Event", "Event",
+                      "Event", "Event", "Event", "Censored", "Censored"),
+                    levels = c("Censored", "Event")),
+    group  = factor(c(rep("A", 5L), rep("B", 5L)), levels = c("A", "B")),
+    stringsAsFactors = FALSE
+  )
+  tmp <- tempfile("surv_cumhaz_")
+  ds <- jaspNg::jasp_test_dataset(df, dest_dir = tmp)
+  on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
+
+  res <- jaspNg::jasp_run_analysis(
+    jaspSurvivalNg:::MODULE$analyses[["NonParametricSurvivalAnalysis"]],
+    ds,
+    list(
+      timeToEvent    = "time",
+      eventStatus    = "status",
+      eventIndicator = "Event",
+      strata         = c("group"),
+      plot           = TRUE,
+      plotType       = "cumulativeHazard",
+      plotCi         = TRUE,
+      plotLegend     = "bottom"
+    )
+  )
+  doc <- res$document %||% res
+  plot_node <- Filter(function(n) identical(n$type, "plot"), doc$nodes)[[1L]]
+  spec <- jsonlite::fromJSON(jaspNg::jasp_to_json(plot_node$vegaLiteSpec %||% plot_node$spec), simplifyVector = FALSE)
+  line_layer <- Filter(function(l) identical(l$mark$type, "line"), spec$layer)[[1L]]
+
+  # X-axis ticks should be clean spaced breaks (0, 20, ..., 120), never dense 10-step crowding 110 & 120
+  x_vals <- as.numeric(unlist(line_layer$encoding$x$axis$values))
+  testthat::expect_equal(x_vals, c(0, 20, 40, 60, 80, 100, 120))
+  testthat::expect_equal(as.numeric(unlist(line_layer$encoding$x$scale$domain)), c(0, 120))
+
+  # Curve uses consistent -log(S) estimator (NOT Nelson-Aalen) and clamps terminal S=0 step to y_dom[2]
+  y_dom <- as.numeric(unlist(line_layer$encoding$y$scale$domain))
+  rows_a <- Filter(function(r) identical(r$group, "group=A"), line_layer$data$values)
+  xs_a <- vapply(rows_a, function(r) as.numeric(r$x), numeric(1L))
+  ys_a <- vapply(rows_a, function(r) as.numeric(r$y), numeric(1L))
+  testthat::expect_true(59.5 %in% xs_a)
+  testthat::expect_true(64.0 %in% xs_a)
+  # S(59.5) = 1/5 -> -log(0.2) = 1.609438 (Nelson-Aalen would be 1/5+1/4+1/3+1/2 = 1.283333)
+  testthat::expect_equal(ys_a[xs_a == 59.5], -log(0.2), tolerance = 1e-6)
+  # Terminal S(64.0) = 0 -> clamped cleanly to top of finite y_dom
+  testthat::expect_equal(ys_a[xs_a == 64.0], y_dom[2L], tolerance = 1e-9)
+  testthat::expect_true(all(is.finite(ys_a)))
+})

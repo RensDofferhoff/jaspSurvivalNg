@@ -154,9 +154,15 @@
   } else if (plot_type == "risk") {
     df$estimate <- 1 - df$surv; df$ci_lo <- 1 - df$upper; df$ci_hi <- 1 - df$lower; df$x <- df$time
   } else if (plot_type == "cumulativeHazard") {
-    df$estimate <- df$cumhaz
-    df$ci_lo    <- ifelse(is.finite(df$upper) & df$upper > 0, -log(df$upper), NA_real_)
-    df$ci_hi    <- ifelse(is.finite(df$lower) & df$lower > 0, -log(df$lower), NA_real_)
+    # Consistent -log(S) cumulative hazard matching CI bounds (-log(upper)/-log(lower))
+    # and Classic ggsurvfit / Python NG (preserve +Inf at terminal S(t) = 0 for clamping)
+    df$estimate <- ifelse(
+      is.finite(df$surv) & df$surv > 0,
+      pmax(-log(df$surv), 0),
+      ifelse(is.finite(df$surv) & df$surv == 0, Inf, NA_real_)
+    )
+    df$ci_lo    <- ifelse(is.finite(df$upper) & df$upper > 0, pmax(-log(df$upper), 0), NA_real_)
+    df$ci_hi    <- ifelse(is.finite(df$lower) & df$lower > 0, pmax(-log(df$lower), 0), NA_real_)
     df$x        <- df$time
   } else {
     df <- df[is.finite(df$time) & df$time > 0, , drop = FALSE]
@@ -167,9 +173,14 @@
     df$ci_hi    <- cloglog(df$lower)
   }
 
-  df <- df[is.finite(df$x) & is.finite(df$estimate), , drop = FALSE]
+  keep_est <- if (plot_type == "cumulativeHazard") {
+    is.finite(df$estimate) | (is.infinite(df$estimate) & df$estimate > 0)
+  } else {
+    is.finite(df$estimate)
+  }
+  df <- df[is.finite(df$x) & keep_est, , drop = FALSE]
   rownames(df) <- NULL
-  ticks <- df[df$n_censor > 0, c("x", "time", "estimate", "stratum", "n_censor"), drop = FALSE]
+  ticks <- df[df$n_censor > 0 & is.finite(df$estimate), c("x", "time", "estimate", "stratum", "n_censor"), drop = FALSE]
   rownames(ticks) <- NULL
 
   list(curve = df, ticks = ticks, strata_levels = strata_levels)
@@ -308,21 +319,42 @@
   }
   x_dom <- range(c(x_rng, x_breaks))
 
+  y_breaks <- NULL
   if (plot_type %in% c("survival", "risk")) {
     y_dom <- c(0, 1)
   } else {
+    est_fin <- df$estimate[is.finite(df$estimate)]
     y_rng <- if (isTRUE(show_ci)) {
       .surv_plot_estimate_range(
         estimate = df$estimate, l_ci = df$ci_lo, u_ci = df$ci_hi,
         bounded = FALSE, trim_lower = (plot_type == "complementaryLogLog"),
         at = df$x, group = df$stratum
       )
+    } else if (length(est_fin) > 0L) {
+      range(est_fin, na.rm = TRUE)
     } else {
-      range(df$estimate, na.rm = TRUE)
+      c(0, 1)
     }
     if (!all(is.finite(y_rng))) y_rng <- c(0, 1)
-    if (y_rng[2L] <= y_rng[1L]) y_rng <- y_rng + c(-0.5, 0.5)
-    y_dom <- range(c(y_rng, jaspGraphsNg::jg_pretty_breaks(y_rng[1L], y_rng[2L], n = 5L)))
+    if (plot_type == "cumulativeHazard") y_rng[1L] <- min(0, y_rng[1L])
+    if (y_rng[2L] <= y_rng[1L]) {
+      y_rng <- if (plot_type == "cumulativeHazard") c(y_rng[1L], y_rng[1L] + 1) else y_rng + c(-0.5, 0.5)
+    }
+    y_breaks <- jaspGraphsNg::jg_pretty_breaks(y_rng[1L], y_rng[2L], n = 5L)
+    if (plot_type == "cumulativeHazard") {
+      y_breaks <- y_breaks[y_breaks >= 0]
+      if (length(y_breaks) == 0L) y_breaks <- c(0, y_rng[2L])
+    }
+    y_dom <- range(c(y_rng, y_breaks))
+  }
+
+  # Clamp terminal +Inf cumulative hazard (S(t) = 0) to y_dom[2] so step-after
+  # preserves the horizontal segment up to the final event time and vertical jump
+  if (plot_type == "cumulativeHazard") {
+    inf_est <- is.infinite(df$estimate) & df$estimate > 0
+    if (any(inf_est)) {
+      df$estimate[inf_est] <- y_dom[2L]
+    }
   }
 
   has_ci <- isTRUE(show_ci) && any(is.finite(df$ci_lo) & is.finite(df$ci_hi))
@@ -396,8 +428,35 @@
     height          = as.integer(height)
   )
 
+  # Apply explicit pretty x-ticks (and y-ticks for unbounded scales) so ticks never crowd
+  # (e.g. 0..120 by 20 instead of dense 10-step ticks crowding 110 and 120)
+  patch_axes <- function(view_node, set_x_domain = TRUE) {
+    view_node <- .surv_apply_axis_ticks(view_node, x_values = x_breaks, y_values = y_breaks)
+    patch_scales <- function(enc) {
+      if (is.null(enc) || !is.list(enc)) return(enc)
+      if (isTRUE(set_x_domain) && !is.null(enc$x) && is.list(enc$x)) {
+        enc$x$scale <- jaspGraphsNg::vl_scale(domain = as.numeric(x_dom), zero = FALSE, nice = FALSE)
+      }
+      if (!is.null(y_breaks) && !is.null(enc$y) && is.list(enc$y)) {
+        enc$y$scale <- jaspGraphsNg::vl_scale(domain = as.numeric(y_dom), zero = FALSE, nice = FALSE)
+      }
+      enc
+    }
+    if (!is.null(view_node$layer) && is.list(view_node$layer)) {
+      for (k in seq_along(view_node$layer)) {
+        if (!is.null(view_node$layer[[k]]$encoding)) {
+          view_node$layer[[k]]$encoding <- patch_scales(view_node$layer[[k]]$encoding)
+        }
+      }
+    } else if (!is.null(view_node$encoding)) {
+      view_node$encoding <- patch_scales(view_node$encoding)
+    }
+    view_node
+  }
+
   # Preserve full row height, row order, and untruncated labels on the risk table
   if (!is.null(rt) && !is.null(chart$vconcat) && length(chart$vconcat) >= 2L) {
+    chart$vconcat[[1L]] <- patch_axes(chart$vconcat[[1L]], set_x_domain = FALSE)
     if (!identical(rt$row_order, strata_levels)) {
       chart$vconcat[[2L]]$height <- max(54L, as.integer(22L * length(rt$row_order) + 14L))
       chart$vconcat[[2L]]$encoding$y$sort <- I(as.character(rt$row_order))
@@ -407,6 +466,8 @@
       chart$vconcat[[2L]]$encoding$y$axis$labelLimit <- 0L
       chart$vconcat[[2L]]$encoding$y$axis$labelPadding <- 8L
     }
+  } else {
+    chart <- patch_axes(chart, set_x_domain = TRUE)
   }
 
   if (isTRUE(multi_strata)) {
