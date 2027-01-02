@@ -391,18 +391,93 @@
   numbers
 }
 
-#' Trim extreme CI limits while retaining every estimate (matches Classic `.saPlotEstimateRange`).
+#' Compute tight enclosing 1-2-5 log-scale `(domain, ticks)` so Vega-Lite neither
+#' over-extends to the next power of 10 nor leaves data outside range-frame spines.
+.surv_nice_log_domain_and_ticks <- function(lo, hi) {
+  lo <- as.numeric(lo)[1L]
+  hi <- as.numeric(hi)[1L]
+  if (!is.finite(lo) || lo <= 0) lo <- 0.1
+  if (!is.finite(hi) || hi <= 0) hi <- max(lo * 10, 1)
+  if (hi <= lo) {
+    lo <- lo * 0.5
+    hi <- hi * 2.0
+  }
+
+  exp_lo <- as.integer(floor(log10(lo))) - 1L
+  exp_hi <- as.integer(ceiling(log10(hi))) + 1L
+  exps <- seq.int(exp_lo, exp_hi)
+
+  cands_125 <- sort(unique(as.numeric(outer(c(1, 2, 5), 10^exps))))
+  cands_125 <- cands_125[is.finite(cands_125) & cands_125 > 0]
+
+  below <- cands_125[cands_125 <= lo * (1 + 1e-9)]
+  above <- cands_125[cands_125 >= hi * (1 - 1e-9)]
+  dom_lo <- if (length(below) > 0L) below[length(below)] else cands_125[1L]
+  dom_hi <- if (length(above) > 0L) above[1L] else cands_125[length(cands_125)]
+
+  ticks <- cands_125[cands_125 >= dom_lo * (1 - 1e-9) & cands_125 <= dom_hi * (1 + 1e-9)]
+  if (length(ticks) < 4L) {
+    cands_fine <- sort(unique(as.numeric(outer(c(1, 1.5, 2, 3, 5, 7), 10^exps))))
+    cands_fine <- cands_fine[is.finite(cands_fine) & cands_fine >= dom_lo * (1 - 1e-9) & cands_fine <= dom_hi * (1 + 1e-9)]
+    ticks <- sort(unique(c(dom_lo, dom_hi, cands_fine)))
+  } else if (length(ticks) > 9L) {
+    p10 <- 10^exps
+    p10 <- p10[p10 >= dom_lo * (1 - 1e-9) & p10 <= dom_hi * (1 + 1e-9)]
+    interior <- p10[(log10(p10) - log10(dom_lo) > 0.16) & (log10(dom_hi) - log10(p10) > 0.16)]
+    ticks <- sort(unique(c(dom_lo, interior, dom_hi)))
+  }
+  list(domain = as.numeric(c(dom_lo, dom_hi)), ticks = as.numeric(ticks))
+}
+
+#' Attach explicit axis tick `values` across every layer of a Vega-Lite v6 chart
+#' so JASP's range-frame axis spines always span the full data domain cleanly.
+.surv_apply_axis_ticks <- function(chart, x_values = NULL, y_values = NULL) {
+  if (is.null(chart)) return(chart)
+  patch_enc <- function(enc) {
+    if (is.null(enc) || !is.list(enc)) return(enc)
+    if (!is.null(x_values) && length(x_values) > 0L && !is.null(enc$x) && is.list(enc$x)) {
+      if (is.null(enc$x$axis) || !is.list(enc$x$axis)) enc$x$axis <- list()
+      enc$x$axis$values <- I(as.numeric(x_values))
+    }
+    if (!is.null(y_values) && length(y_values) > 0L && !is.null(enc$y) && is.list(enc$y)) {
+      if (is.null(enc$y$axis) || !is.list(enc$y$axis)) enc$y$axis <- list()
+      enc$y$axis$values <- I(as.numeric(y_values))
+    }
+    enc
+  }
+  if (!is.null(chart$layer) && is.list(chart$layer)) {
+    for (k in seq_along(chart$layer)) {
+      if (!is.null(chart$layer[[k]]$encoding)) {
+        chart$layer[[k]]$encoding <- patch_enc(chart$layer[[k]]$encoding)
+      }
+    }
+  } else if (!is.null(chart$encoding)) {
+    chart$encoding <- patch_enc(chart$encoding)
+  }
+  chart
+}
+
+#' Trim extreme asymptotic CI explosions while keeping all estimates and
+#' well-behaved CI ribbons unclipped.
 .surv_plot_estimate_range <- function(estimate, l_ci = numeric(0), u_ci = numeric(0),
                                       bounded = FALSE, trim_lower = FALSE,
-                                      at = NULL, group = NULL) {
+                                      at = NULL, group = NULL, max_pad_factor = 3.0) {
   est_fin <- estimate[is.finite(estimate)]
-  ci <- c(l_ci, u_ci)
-  if (is.null(at)) {
-    weights <- rep(1, length(ci))
-  } else {
+  lo_fin <- l_ci[is.finite(l_ci)]
+  hi_fin <- u_ci[is.finite(u_ci)]
+  all_vals <- c(est_fin, lo_fin, hi_fin)
+  if (length(all_vals) == 0L) return(c(0, 1))
+  full <- range(all_vals)
+
+  if (isTRUE(bounded) || (length(lo_fin) == 0L && length(hi_fin) == 0L)) return(full)
+
+  nodes <- NULL
+  if (!is.null(at) && length(at) > 0L && (length(l_ci) == length(at) || length(u_ci) == length(at))) {
     grp <- if (is.null(group)) rep(1L, length(at)) else group
     nodes <- numeric(length(at))
-    idx_fin <- which(is.finite(at) & (is.finite(l_ci) | is.finite(u_ci)))
+    has_lo <- if (length(l_ci) == length(at)) is.finite(l_ci) else rep(FALSE, length(at))
+    has_hi <- if (length(u_ci) == length(at)) is.finite(u_ci) else rep(FALSE, length(at))
+    idx_fin <- which(is.finite(at) & (has_lo | has_hi))
     for (idx in split(idx_fin, factor(grp[idx_fin], exclude = NULL))) {
       idx <- idx[order(at[idx])]
       gaps <- diff(at[idx])
@@ -412,35 +487,39 @@
         nodes[idx] <- (c(0, gaps) + c(gaps, 0)) / (2 * sum(gaps))
       }
     }
-    weights <- c(if (length(l_ci) > 0L) nodes, if (length(u_ci) > 0L) nodes)
   }
-  keep <- is.finite(ci) & weights > 0
-  ci <- ci[keep]
-  weights <- weights[keep]
-  all_vals <- c(est_fin, ci)
-  if (length(all_vals) == 0L) return(c(0, 1))
-  full <- range(all_vals)
 
-  if (isTRUE(bounded) || length(ci) == 0L) return(full)
+  w_quantile <- function(vals, w, p) {
+    if (length(vals) == 0L) return(NA_real_)
+    if (!is.null(w) && length(w) == length(vals)) {
+      keep <- is.finite(vals) & w > 0
+      v <- vals[keep]; ww <- w[keep]
+    } else {
+      keep <- is.finite(vals)
+      v <- vals[keep]; ww <- rep(1, length(v))
+    }
+    if (length(v) == 0L) return(NA_real_)
+    ord <- order(v)
+    cw <- cumsum(ww[ord]) / sum(ww)
+    hit <- which(cw >= p)
+    v[ord[if (length(hit) > 0L) hit[1L] else length(ord)]]
+  }
 
-  ord <- order(ci)
-  cum_w <- cumsum(weights[ord]) / sum(weights)
-  probs <- if (isTRUE(trim_lower)) c(0.025, 0.975) else c(0, 0.95)
-  ci_limits <- vapply(probs, function(p) {
-    hit <- which(cum_w >= p)
-    ci[ord[if (length(hit) > 0L) hit[1L] else length(ord)]]
-  }, numeric(1L))
-  limits <- range(c(est_fin, ci_limits))
+  q_lo <- if (length(lo_fin) > 0L) w_quantile(l_ci, nodes, if (isTRUE(trim_lower)) 0.025 else 0) else full[1L]
+  q_hi <- if (length(hi_fin) > 0L) w_quantile(u_ci, nodes, if (isTRUE(trim_lower)) 0.975 else 0.95) else full[2L]
+  if (!is.finite(q_lo)) q_lo <- full[1L]
+  if (!is.finite(q_hi)) q_hi <- full[2L]
 
   if (length(est_fin) > 0L) {
     line_rng <- range(est_fin)
     line_span <- diff(line_rng)
     if (line_span == 0) line_span <- max(abs(line_rng), 1)
-    pad <- 0.25 * line_span
-    if (limits[1L] > full[1L]) limits[1L] <- max(full[1L], min(limits[1L], line_rng[1L] - pad))
-    if (limits[2L] < full[2L]) limits[2L] <- min(full[2L], max(limits[2L], line_rng[2L] + pad))
+    pad <- max_pad_factor * line_span
+    lim_lo <- if (isTRUE(trim_lower)) min(line_rng[1L], max(full[1L], min(q_lo, line_rng[1L] - pad))) else min(line_rng[1L], full[1L])
+    lim_hi <- max(line_rng[2L], min(full[2L], max(q_hi, line_rng[2L] + pad)))
+    return(c(lim_lo, lim_hi))
   }
-  limits
+  range(c(q_lo, q_hi))
 }
 
 #' Emit per-observation exported columns via `jaspNg::jasp_emit_output_column()`

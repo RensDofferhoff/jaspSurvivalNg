@@ -106,6 +106,8 @@
   y_lbl <- jaspNg::jasp_decode(y_label)
 
   # Build X & Y scales
+  x_brks <- NULL
+  y_brks <- NULL
   if (categorical) {
     x_lvls <- if (is.factor(df$x)) levels(df$x) else unique(df$x_cat)
     x_lvls <- x_lvls[x_lvls %in% unique(df$x_cat)]
@@ -117,13 +119,19 @@
     x_ax <- jaspGraphsNg::vl_axis(values = as.numeric(seq_along(x_lvls)), labelExpr = .sap_vl_tick_label_expr(seq_along(x_lvls), x_lvls, tol = 0.25), title = x_lbl)
     x_enc <- jaspGraphsNg::vl_q("x_val", title = x_lbl, scale = x_sc, axis = x_ax)
   } else if (use_x_log) {
-    x_sc <- jaspGraphsNg::vl_scale(type = "log")
-    x_enc <- jaspGraphsNg::vl_q("x_val", title = x_lbl, scale = x_sc)
+    xr <- range(df$x_val[is.finite(df$x_val) & df$x_val > 0], na.rm = TRUE)
+    if (!all(is.finite(xr)) || length(xr) < 2L) xr <- c(0.1, 10)
+    lx <- .surv_nice_log_domain_and_ticks(xr[1L], xr[2L])
+    x_brks <- lx$ticks
+    x_sc <- jaspGraphsNg::vl_scale(type = "log", domain = as.numeric(lx$domain), nice = FALSE)
+    x_enc <- jaspGraphsNg::vl_q("x_val", title = x_lbl, scale = x_sc, axis = jaspGraphsNg::vl_axis(values = I(as.numeric(x_brks)), title = x_lbl))
   } else {
     xr <- range(df$x_val, na.rm = TRUE)
     if (diff(xr) <= 0) xr <- xr + c(-0.5, 0.5)
-    x_sc <- jaspGraphsNg::vl_scale(domain = as.numeric(xr), zero = FALSE)
-    x_enc <- jaspGraphsNg::vl_q("x_val", title = x_lbl, scale = x_sc)
+    x_brks <- jaspGraphsNg::jg_pretty_breaks(xr[1L], xr[2L], n = 6L)
+    x_dom <- c(min(xr[1L], x_brks[1L]), max(xr[2L], x_brks[length(x_brks)]))
+    x_sc <- jaspGraphsNg::vl_scale(domain = as.numeric(x_dom), zero = FALSE, nice = FALSE)
+    x_enc <- jaspGraphsNg::vl_q("x_val", title = x_lbl, scale = x_sc, axis = jaspGraphsNg::vl_axis(values = I(as.numeric(x_brks)), title = x_lbl))
   }
 
   if (use_logmlogmp) {
@@ -153,9 +161,10 @@
     }
     if (!all(is.finite(yr))) yr <- c(0, 1)
     if (diff(yr) <= 0) yr <- yr + c(-0.5, 0.5)
-    y_dom <- range(c(yr, jaspGraphsNg::jg_pretty_breaks(yr[1L], yr[2L], n = 5L)))
-    y_sc <- jaspGraphsNg::vl_scale(domain = as.numeric(y_dom), zero = FALSE)
-    y_ax <- jaspGraphsNg::vl_axis(title = y_lbl)
+    y_brks <- jaspGraphsNg::jg_pretty_breaks(yr[1L], yr[2L], n = 5L)
+    y_dom <- c(min(yr[1L], y_brks[1L]), max(yr[2L], y_brks[length(y_brks)]))
+    y_sc <- jaspGraphsNg::vl_scale(domain = as.numeric(y_dom), zero = FALSE, nice = FALSE)
+    y_ax <- jaspGraphsNg::vl_axis(values = I(as.numeric(y_brks)), title = y_lbl)
   }
 
   # Canonical fast path via `jaspGraphsNg::jg_curve_with_bands()` for continuous-X curves
@@ -187,6 +196,10 @@
       width       = as.integer(width),
       height      = as.integer(height)
     )
+    ch <- .surv_apply_axis_ticks(ch, x_values = x_brks, y_values = y_brks)
+    if (isTRUE(multi)) {
+      ch <- .surv_apply_legend_config(ch, legend_pos = legend_pos, labels = series_lvls, width = as.integer(width), title = "Series")
+    }
     if (!is.null(panel_title) && nzchar(panel_title)) {
       ch <- ch |> jaspGraphsNg::vl_properties(title = jaspNg::jasp_decode(panel_title))
     }
@@ -603,8 +616,19 @@
   x_vals <- x_vals[is.finite(x_vals) & (!isTRUE(log_x) | x_vals > 0)]
   x_rng <- range(x_vals)
   if (!all(is.finite(x_rng)) || diff(x_rng) <= 0) x_rng <- c(if (log_x) 0.1 else 0, 1)
-  x_sc <- if (isTRUE(log_x)) jaspGraphsNg::vl_scale(type = "log", domain = as.numeric(x_rng)) else jaspGraphsNg::vl_scale(domain = as.numeric(x_rng), zero = TRUE)
+  x_brks <- NULL
+  if (isTRUE(log_x)) {
+    lx <- .surv_nice_log_domain_and_ticks(x_rng[1L], x_rng[2L])
+    x_brks <- lx$ticks
+    x_sc <- jaspGraphsNg::vl_scale(type = "log", domain = as.numeric(lx$domain), nice = FALSE)
+  } else {
+    x_lo <- min(0, x_rng[1L])
+    x_brks <- jaspGraphsNg::jg_pretty_breaks(x_lo, x_rng[2L], n = 6L)
+    x_dom <- c(min(x_lo, x_brks[1L]), max(x_rng[2L], x_brks[length(x_brks)]))
+    x_sc <- jaspGraphsNg::vl_scale(domain = as.numeric(x_dom), zero = TRUE, nice = FALSE)
+  }
 
+  y_brks <- NULL
   if (isTRUE(log_y)) {
     y_sc <- jaspGraphsNg::vl_scale(type = "log")
   } else if (isTRUE(is_probability)) {
@@ -617,7 +641,10 @@
       bounded  = FALSE
     )
     if (!all(is.finite(yr)) || diff(yr) <= 0) yr <- c(0, 1)
-    y_sc <- jaspGraphsNg::vl_scale(domain = as.numeric(c(min(0, yr[1L]), yr[2L])), zero = TRUE)
+    y_lo <- min(0, yr[1L])
+    y_brks <- jaspGraphsNg::jg_pretty_breaks(y_lo, yr[2L], n = 5L)
+    y_dom <- c(min(y_lo, y_brks[1L]), max(yr[2L], y_brks[length(y_brks)]))
+    y_sc <- jaspGraphsNg::vl_scale(domain = as.numeric(y_dom), zero = TRUE, nice = FALSE)
   }
 
   use_two_ci <- isTRUE(show_ci) && identical(ci_direction, "twoSided") &&
@@ -675,6 +702,10 @@
   }
 
   ch <- .surv_vl_append_layers(ch, extra = extra, prepend = prepend, has_group = multi)
+  ch <- .surv_apply_axis_ticks(ch, x_values = x_brks, y_values = y_brks)
+  if (isTRUE(multi)) {
+    ch <- .surv_apply_legend_config(ch, legend_pos = legend_pos, labels = ser_lvls, width = as.integer(width), title = leg_title)
+  }
   if (!is.null(title) && nzchar(title)) ch <- ch |> jaspGraphsNg::vl_properties(title = jaspNg::jasp_decode(title))
   ch
 }

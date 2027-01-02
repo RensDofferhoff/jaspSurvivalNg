@@ -31,6 +31,70 @@
   out
 }
 
+#' Apply non-truncating, width-respecting legend configuration across all layers
+#' (including the primary view of a `vconcat` chart) so long strata/series labels
+#' are never truncated and bottom/top legends wrap cleanly into multiple rows.
+.surv_apply_legend_config <- function(chart, legend_pos = "right", labels = character(0),
+                                      width = 480L, title = NULL) {
+  if (is.null(chart)) return(chart)
+  pos <- .surv_normalize_legend_pos(legend_pos, default = "right")
+  n_items <- max(1L, length(labels))
+  max_chars <- if (length(labels) > 0L) max(nchar(as.character(labels)), na.rm = TRUE) else 10L
+  if (!is.finite(max_chars) || max_chars < 1L) max_chars <- 10L
+
+  build_leg <- function(existing_title) {
+    ttl <- if (!is.null(title) && nzchar(title)) jaspNg::jasp_decode(title) else existing_title
+    if (identical(pos, "none")) return(NULL)
+    if (pos %in% c("bottom", "top")) {
+      item_px <- max_chars * 6.5 + 32
+      n_cols <- max(1L, min(n_items, as.integer(floor(as.numeric(width) / item_px))))
+      if (n_items > 1L && n_cols == 1L && item_px <= as.numeric(width) * 0.56) {
+        n_cols <- 2L
+      }
+      return(jaspGraphsNg::vl_legend(
+        title         = ttl,
+        orient        = pos,
+        direction     = "horizontal",
+        columns       = as.integer(n_cols),
+        labelLimit    = 0L,
+        columnPadding = 14L
+      ))
+    }
+    jaspGraphsNg::vl_legend(title = ttl, orient = pos, labelLimit = 0L)
+  }
+
+  patch_node <- function(node) {
+    if (is.null(node) || !is.list(node)) return(node)
+    if (!is.null(node$vconcat) && is.list(node$vconcat)) {
+      node$vconcat[[1L]] <- patch_node(node$vconcat[[1L]])
+      return(node)
+    }
+    if (!is.null(node$layer) && is.list(node$layer)) {
+      for (k in seq_along(node$layer)) {
+        node$layer[[k]] <- patch_node(node$layer[[k]])
+      }
+      return(node)
+    }
+    if (!is.null(node$encoding) && is.list(node$encoding)) {
+      for (ch_nm in c("color", "fill")) {
+        if (!is.null(node$encoding[[ch_nm]]) && is.list(node$encoding[[ch_nm]]) &&
+            !is.null(node$encoding[[ch_nm]]$field)) {
+          ex_ttl <- if (is.list(node$encoding[[ch_nm]]$legend)) node$encoding[[ch_nm]]$legend$title else node$encoding[[ch_nm]]$title
+          leg <- build_leg(ex_ttl)
+          if (is.null(leg)) {
+            node$encoding[[ch_nm]]["legend"] <- list(NULL)
+          } else {
+            node$encoding[[ch_nm]]$legend <- leg
+          }
+        }
+      }
+    }
+    node
+  }
+
+  patch_node(chart)
+}
+
 #' Encode a VL6 chart with optional `color` channel (eliminates `if (multi)` duplication).
 .surv_vl_encode_opt <- function(chart, ..., color = NULL) {
   enc <- list(...)
@@ -332,11 +396,27 @@
     height          = as.integer(height)
   )
 
-  # Preserve full row height and row order when multi-metric risk table rows differ from strata_levels
-  if (!is.null(rt) && !is.null(chart$vconcat) && length(chart$vconcat) >= 2L &&
-      !identical(rt$row_order, strata_levels)) {
-    chart$vconcat[[2L]]$height <- max(54L, as.integer(22L * length(rt$row_order) + 14L))
-    chart$vconcat[[2L]]$encoding$y$sort <- I(as.character(rt$row_order))
+  # Preserve full row height, row order, and untruncated labels on the risk table
+  if (!is.null(rt) && !is.null(chart$vconcat) && length(chart$vconcat) >= 2L) {
+    if (!identical(rt$row_order, strata_levels)) {
+      chart$vconcat[[2L]]$height <- max(54L, as.integer(22L * length(rt$row_order) + 14L))
+      chart$vconcat[[2L]]$encoding$y$sort <- I(as.character(rt$row_order))
+    }
+    if (!is.null(chart$vconcat[[2L]]$encoding$y)) {
+      if (is.null(chart$vconcat[[2L]]$encoding$y$axis)) chart$vconcat[[2L]]$encoding$y$axis <- list()
+      chart$vconcat[[2L]]$encoding$y$axis$labelLimit <- 0L
+      chart$vconcat[[2L]]$encoding$y$axis$labelPadding <- 8L
+    }
+  }
+
+  if (isTRUE(multi_strata)) {
+    chart <- .surv_apply_legend_config(
+      chart,
+      legend_pos = legend_pos,
+      labels     = strata_levels,
+      width      = as.integer(width),
+      title      = "Strata"
+    )
   }
 
   chart
