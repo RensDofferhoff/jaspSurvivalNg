@@ -651,17 +651,35 @@
 
 #' Build a native theme-free Vega-Lite v6 residual histogram via `jaspGraphsNg::jg_histogram`.
 .surv_plot_residuals_histogram <- function(values, x_label = "Residuals",
-                                           width = 450L, height = 320L) {
+                                           width = 450L, height = 320L,
+                                           non_negative = FALSE) {
   vals <- as.numeric(values)
   vals <- vals[is.finite(vals)]
   if (length(vals) == 0L) return(NULL)
-  jaspGraphsNg::jg_histogram(
+  x_lbl <- jaspNg::jasp_decode(x_label)
+  ch <- jaspGraphsNg::jg_histogram(
     values       = vals,
-    x_label      = jaspNg::jasp_decode(x_label),
+    x_label      = x_lbl,
     show_density = FALSE,
     width        = as.integer(width),
     height       = as.integer(height)
   )
+  # Anchor non-negative residuals (e.g. Cox-Snell) at domainMin = 0 so the x-axis
+  # emits a 0 tick and the range-frame spine covers the [0, 0.5] bars cleanly.
+  if (isTRUE(non_negative) || (min(vals) >= 0 && grepl("cox", x_lbl, ignore.case = TRUE))) {
+    s <- unclass(ch)
+    if (!is.null(s$encoding) && !is.null(s$encoding$x)) {
+      s$encoding$x$scale <- jaspGraphsNg::vl_scale(domainMin = 0, zero = TRUE)
+    } else if (!is.null(s$layer) && is.list(s$layer)) {
+      for (k in seq_along(s$layer)) {
+        if (!is.null(s$layer[[k]]$encoding$x)) {
+          s$layer[[k]]$encoding$x$scale <- jaspGraphsNg::vl_scale(domainMin = 0, zero = TRUE)
+        }
+      }
+    }
+    ch <- structure(s, class = class(ch))
+  }
+  ch
 }
 
 #' Build a native theme-free Vega-Lite v6 non-parametric Mean Cumulative Function (MCF)
@@ -885,11 +903,33 @@
   if (nrow(pts_df) == 0L) return(NULL)
   pts_df <- pts_df[order(match(pts_df$subgroup, lvls), pts_df$theoretical), , drop = FALSE]
 
+  style_qq_layers <- function(chart, dash_ref = TRUE) {
+    s <- unclass(chart)
+    if (!is.null(s$layer) && is.list(s$layer)) {
+      for (k in seq_along(s$layer)) {
+        mk <- s$layer[[k]]$mark
+        mtype <- if (is.list(mk)) mk$type else as.character(mk)[1L]
+        if (identical(mtype, "area")) {
+          if (!is.list(mk)) mk <- list(type = "area")
+          mk$opacity <- 0.28
+          s$layer[[k]]$mark <- mk
+        } else if (isTRUE(dash_ref) && identical(mtype, "line")) {
+          if (!is.list(mk)) mk <- list(type = "line")
+          mk$strokeDash  <- c(5, 4)
+          mk$strokeWidth <- 1.4
+          mk$opacity     <- 0.75
+          s$layer[[k]]$mark <- mk
+        }
+      }
+    }
+    structure(s, class = class(chart))
+  }
+
   # 1. Single-series Uniform P-P with identity line + two-sided CI -> `jaspGraphsNg::jg_pp_plot()`
   if (!multi && is_uniform && isTRUE(show_points) && isTRUE(show_reference_line) &&
       !isTRUE(show_coordinates) && identical(ci_direction, "twoSided")) {
     use_env <- isTRUE(show_envelope) && any(is.finite(pts_df$lower) & is.finite(pts_df$upper))
-    return(jaspGraphsNg::jg_pp_plot(
+    ch <- jaspGraphsNg::jg_pp_plot(
       theoretical = pts_df$theoretical,
       empirical   = pts_df$observed,
       ci_lower    = if (use_env) pts_df$lower else NULL,
@@ -898,7 +938,8 @@
       y_label     = y_lbl,
       width       = as.integer(width),
       height      = as.integer(height)
-    ))
+    )
+    return(style_qq_layers(ch, dash_ref = TRUE))
   }
 
   # 2. General Normal Q-Q / Uniform P-P (grouped or with coordinates / 1-sided bounds) -> `jg_probability_paper()`
@@ -928,6 +969,7 @@
       width       = as.integer(width),
       height      = as.integer(height)
     )
+    ch <- style_qq_layers(ch, dash_ref = isTRUE(show_reference_line))
 
     extra <- list()
     col_g <- if (multi) jaspGraphsNg::vl_n("group", title = "Subgroup", sort = lvls, legend = jaspGraphsNg::vl_legend(title = "Subgroup")) else NULL
@@ -960,7 +1002,7 @@
   }
 
   # 3. Points-hidden fallback (reference line / envelope only)
-  jaspGraphsNg::jg_curve_with_bands(
+  ch_fb <- jaspGraphsNg::jg_curve_with_bands(
     df          = data.frame(x = pts_df$theoretical, y = pts_df$theoretical,
                              lo = pts_df$lower, hi = pts_df$upper, group = pts_df$subgroup, stringsAsFactors = FALSE),
     x           = "x", y = "y",
@@ -970,4 +1012,5 @@
     x_label     = x_lbl, y_label = y_lbl, group_label = "Subgroup", group_order = lvls,
     width       = as.integer(width), height = as.integer(height)
   )
+  style_qq_layers(ch_fb, dash_ref = isTRUE(show_reference_line))
 }

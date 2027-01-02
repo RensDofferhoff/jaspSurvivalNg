@@ -1390,7 +1390,11 @@
       return()
     }
     w <- as.integer(round(.sap_case_weights(attr(m, "dataset"), options)))
-    ch <- .surv_plot_residuals_histogram(rep(res, w), x_label = res_lbl)
+    ch <- .surv_plot_residuals_histogram(
+      rep(res, w),
+      x_label = res_lbl,
+      non_negative = identical(options[["residualPlotResidualType"]], "coxSnell")
+    )
     if (!is.null(ch)) target$plot(id = jaspNg::jasp_slug_id(pid), title = st, spec_or_chart = ch)
   })
 

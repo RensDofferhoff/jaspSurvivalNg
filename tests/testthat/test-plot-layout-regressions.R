@@ -202,3 +202,30 @@ testthat::test_that("NonParametricSurvivalAnalysis cumhaz uses -log(S) matching 
   testthat::expect_equal(ys_a[xs_a == 64.0], y_dom[2L], tolerance = 1e-9)
   testthat::expect_true(all(is.finite(ys_a)))
 })
+
+testthat::test_that("Wave 8: Cox-Snell histogram anchors domainMin = 0 and Q-Q plot uses 0.28 ribbon + dashed ref line", {
+  # 1. Cox-Snell residual histogram must anchor x-scale at domainMin = 0
+  cs_vals <- c(0.02, 0.08, 0.15, 0.25, 0.42, 0.65, 1.1, 1.8, 3.2, 5.9)
+  h_spec <- unclass(jaspSurvivalNg:::.surv_plot_residuals_histogram(
+    cs_vals, x_label = "Cox-Snell Residuals", non_negative = TRUE
+  ))
+  testthat::expect_equal(h_spec$encoding$x$scale$domainMin, 0)
+  testthat::expect_true(isTRUE(h_spec$encoding$x$scale$zero))
+
+  # 2. Recurrent Q-Q plot raises CI ribbon opacity to 0.28 and uses dashed reference line
+  qq_df <- data.frame(
+    theoretical = seq(-1.7, 1.7, length.out = 12L),
+    observed    = seq(-1.4, 1.2, length.out = 12L),
+    lower       = seq(-2.5, 0.9, length.out = 12L),
+    upper       = seq(-0.9, 2.5, length.out = 12L),
+    subgroup    = rep("Unit A", 12L),
+    stringsAsFactors = FALSE
+  )
+  qq_spec <- unclass(jaspSurvivalNg:::.surv_plot_probability(
+    qq_df, canvas = "normal", show_points = TRUE, show_reference_line = TRUE, show_envelope = TRUE
+  ))
+  area_ly <- Filter(function(l) identical(l$mark$type, "area"), qq_spec$layer)[[1L]]
+  line_ly <- Filter(function(l) identical(l$mark$type, "line"), qq_spec$layer)[[1L]]
+  testthat::expect_equal(area_ly$mark$opacity, 0.28)
+  testthat::expect_equal(as.numeric(line_ly$mark$strokeDash), c(5, 4))
+})
