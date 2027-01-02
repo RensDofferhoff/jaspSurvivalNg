@@ -649,7 +649,8 @@
     jaspGraphsNg::vl_properties(width = as.integer(width), height = as.integer(height))
 }
 
-#' Build a native theme-free Vega-Lite v6 residual histogram via `jaspGraphsNg::jg_histogram`.
+#' Build a native theme-free Vega-Lite v6 residual histogram via `jaspGraphsNg::jg_histogram`
+#' with x-ticks strictly bracketing all bin edges and y-axis headroom above the tallest bar.
 .surv_plot_residuals_histogram <- function(values, x_label = "Residuals",
                                            width = 450L, height = 320L,
                                            non_negative = FALSE) {
@@ -664,10 +665,71 @@
     width        = as.integer(width),
     height       = as.integer(height)
   )
-  # Anchor non-negative residuals (e.g. Cox-Snell) at domainMin = 0 so the x-axis
-  # emits a 0 tick and the range-frame spine covers the [0, 0.5] bars cleanly.
-  if (isTRUE(non_negative) || (min(vals) >= 0 && grepl("cox", x_lbl, ignore.case = TRUE))) {
-    s <- unclass(ch)
+  s <- unclass(ch)
+  bar_df <- if (is.list(s$data) && is.data.frame(s$data$values)) {
+    s$data$values
+  } else if (!is.null(s$layer) && is.list(s$layer) && is.data.frame(s$layer[[1L]]$data$values)) {
+    s$layer[[1L]]$data$values
+  } else NULL
+
+  is_non_neg <- isTRUE(non_negative) || (min(vals) >= 0 && grepl("cox", x_lbl, ignore.case = TRUE))
+  if (!is.null(bar_df) && all(c("bin_start", "bin_end", "y") %in% names(bar_df))) {
+    x_lo <- min(as.numeric(bar_df$bin_start), na.rm = TRUE)
+    x_hi <- max(as.numeric(bar_df$bin_end), na.rm = TRUE)
+    if (is_non_neg) {
+      x_br <- sort(unique(as.numeric(jaspGraphsNg::jg_pretty_breaks(0, x_hi, n = 7L))))
+      x_br <- x_br[is.finite(x_br) & x_br >= -1e-12]
+      if (length(x_br) == 0L || x_br[1L] > 1e-12) x_br <- c(0, x_br)
+      x_step <- if (length(x_br) >= 2L) stats::median(diff(x_br)) else max(x_hi / 5, 1e-6)
+      while (x_br[length(x_br)] < x_hi - 1e-12) x_br <- c(x_br, x_br[length(x_br)] + x_step)
+      x_br <- round(x_br, 12)
+      x_scale <- jaspGraphsNg::vl_scale(domainMin = 0, domainMax = x_br[length(x_br)], zero = TRUE, nice = FALSE)
+      x_axis  <- jaspGraphsNg::vl_axis(title = x_lbl, values = as.numeric(x_br))
+    } else {
+      x_br <- sort(unique(as.numeric(jaspGraphsNg::jg_pretty_breaks(x_lo, x_hi, n = 7L))))
+      x_br <- x_br[is.finite(x_br)]
+      if (length(x_br) < 2L) x_br <- c(x_lo, x_hi)
+      x_step <- stats::median(diff(x_br))
+      if (!is.finite(x_step) || x_step <= 0) x_step <- max((x_hi - x_lo) / 5, 1e-6)
+      while (x_br[1L] > x_lo + 1e-12) x_br <- c(x_br[1L] - x_step, x_br)
+      while (x_br[length(x_br)] < x_hi - 1e-12) x_br <- c(x_br, x_br[length(x_br)] + x_step)
+      x_br <- round(x_br, 12)
+      x_scale <- jaspGraphsNg::vl_scale(domain = as.numeric(c(x_br[1L], x_br[length(x_br)])), zero = FALSE, nice = FALSE)
+      x_axis  <- jaspGraphsNg::vl_axis(title = x_lbl, values = as.numeric(x_br))
+    }
+
+    y_max <- max(c(1, as.numeric(bar_df$y)), na.rm = TRUE)
+    y_hi_tgt <- max(1, y_max * 1.10)
+    y_br <- sort(unique(as.numeric(jaspGraphsNg::jg_pretty_breaks(0, y_hi_tgt, n = 5L))))
+    y_br <- y_br[is.finite(y_br) & y_br >= -1e-12]
+    if (length(y_br) == 0L || y_br[1L] > 1e-12) y_br <- c(0, y_br)
+    y_step <- if (length(y_br) >= 2L) stats::median(diff(y_br)) else max(y_hi_tgt / 4, 1)
+    while (y_br[length(y_br)] <= y_max + 1e-12) y_br <- c(y_br, y_br[length(y_br)] + y_step)
+    y_br <- round(y_br, 12)
+    y_scale <- jaspGraphsNg::vl_scale(domain = as.numeric(c(0, y_br[length(y_br)])), zero = TRUE, nice = FALSE)
+    y_axis  <- jaspGraphsNg::vl_axis(title = "Counts", values = as.numeric(y_br))
+
+    patch_node <- function(nd) {
+      if (is.list(nd$mark)) nd$mark$clip <- TRUE
+      if (!is.null(nd$encoding$x)) {
+        nd$encoding$x$scale <- x_scale
+        nd$encoding$x$axis  <- x_axis
+      }
+      if (!is.null(nd$encoding$y)) {
+        nd$encoding$y$scale <- y_scale
+        nd$encoding$y$axis  <- y_axis
+      }
+      nd
+    }
+    if (!is.null(s$encoding)) {
+      s <- patch_node(s)
+    } else if (!is.null(s$layer) && is.list(s$layer)) {
+      lyrs <- unclass(s$layer)
+      for (k in seq_along(lyrs)) lyrs[[k]] <- patch_node(lyrs[[k]])
+      s$layer <- I(lyrs)
+    }
+    ch <- structure(s, class = class(ch))
+  } else if (is_non_neg) {
     if (!is.null(s$encoding) && !is.null(s$encoding$x)) {
       s$encoding$x$scale <- jaspGraphsNg::vl_scale(domainMin = 0, zero = TRUE)
     } else if (!is.null(s$layer) && is.list(s$layer)) {

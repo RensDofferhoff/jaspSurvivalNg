@@ -229,3 +229,28 @@ testthat::test_that("Wave 8: Cox-Snell histogram anchors domainMin = 0 and Q-Q p
   testthat::expect_equal(area_ly$mark$opacity, 0.28)
   testthat::expect_equal(as.numeric(line_ly$mark$strokeDash), c(5, 4))
 })
+
+testthat::test_that("Wave 9: Martingale residual histogram brackets rightmost bar (>= 1.0) and adds y headroom", {
+  mart <- c(
+    -5.22, -3.3, -2.3, -1.8,
+    seq(-1.5, -0.5, length.out = 16L),
+    seq(-0.45, 0.45, length.out = 60L),
+    seq(0.56, 0.99, length.out = 40L)
+  )
+  h_spec <- unclass(jaspSurvivalNg:::.surv_plot_residuals_histogram(
+    mart, x_label = "Martingale Residuals"
+  ))
+  bar_df <- h_spec$data$values
+  x_tks <- as.numeric(unlist(h_spec$encoding$x$axis$values))
+  x_dom <- as.numeric(unlist(h_spec$encoding$x$scale$domain))
+  y_tks <- as.numeric(unlist(h_spec$encoding$y$axis$values))
+  y_dom <- as.numeric(unlist(h_spec$encoding$y$scale$domain))
+
+  testthat::expect_lte(min(x_tks), min(bar_df$bin_start))
+  testthat::expect_gte(max(x_tks), max(bar_df$bin_end))
+  testthat::expect_gte(max(x_tks), 1.0)
+  testthat::expect_equal(x_dom, c(min(x_tks), max(x_tks)))
+  testthat::expect_gt(max(y_tks), max(bar_df$y))
+  testthat::expect_equal(y_dom, c(0, max(y_tks)))
+  testthat::expect_true(isTRUE(h_spec$mark$clip))
+})
